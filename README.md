@@ -28,11 +28,13 @@ crates/solarix             # meta-crate (re-exports)
 pub fn Counter() -> DomNode {
     let (count, set_count) = create_signal(0);
 
-    <div class="box">
-        <h1>Title</h1>
-        <p>Value: {count}</p>
-        <button onClick={move |_| set_count.update(|n| *n += 1)}>Add</button>
-    </div>
+    return (
+        <div class="box">
+            <h1>Title</h1>
+            <p>Value: {count}</p>
+            <button onClick={move |_| set_count.update(|n| *n += 1)}>Add</button>
+        </div>
+    );
 }
 ```
 
