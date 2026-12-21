@@ -1,0 +1,8 @@
+[package]
+name = "solarix-reactivity"
+description = "Fine-grained reactive system for Solarix: create_signal, create_effect, create_memo."
+version = "0.0.1"
+edition = "2024"
+
+[lib]
+path = "src/lib.rs"

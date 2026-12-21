@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/solarix",
+    "crates/solarix-reactivity",
+    "crates/solarix-dom",
+    "crates/solarix-compiler",
+    "crates/solarix-ssr",
+]
+default-members = ["crates/solarix"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+panic = "abort"
