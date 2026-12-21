@@ -22,7 +22,9 @@ crates/solarix-ssr         # HTML string generation on the server
 crates/solarix             # meta-crate (re-exports)
 ```
 
-## Example (`.rsx` input)
+## Examples (`.rsx` input)
+
+### Counter
 
 ```rust
 pub fn Counter() -> DomNode {
@@ -37,6 +39,78 @@ pub fn Counter() -> DomNode {
     );
 }
 ```
+
+### Text input with two-way binding
+
+```rust
+pub fn Input() -> DomNode {
+    let (name, set_name) = create_signal(String::new());
+
+    return (
+        <div>
+            <label>Name:</label>
+            <input
+                value={name.get()}
+                onInput={move |event| set_name.set(event.target().value())}
+            />
+            <p>Hello, {name}</p>
+        </div>
+    );
+}
+```
+
+### Dynamic attributes
+
+```rust
+pub fn Button(props: ButtonProps) -> DomNode {
+    return (
+        <button
+            class={if props.primary { "btn-primary" } else { "btn-secondary" }}
+            disabled={props.loading}
+            onClick={move |_| props.on_click()}
+        >
+            {props.label}
+        </button>
+    );
+}
+```
+
+### List rendering (Rust iteration inside `{}`)
+
+```rust
+pub fn TodoList(props: TodoListProps) -> DomNode {
+    return (
+        <ul>
+            {props.items.iter().map(|item| {
+                let completed = item.completed;
+                (
+                    <li class={if completed { "done" } else { "" }}>
+                        {item.text}
+                    </li>
+                )
+            })}
+        </ul>
+    );
+}
+```
+
+### Conditional rendering (Rust ternary inside `{}`)
+
+```rust
+pub fn Alert(props: AlertProps) -> DomNode {
+    return (
+        <div>
+            {if props.show {
+                <div class="alert">{props.message}</div>
+            } else {
+                <div></div> // or an empty fragment when supported
+            }}
+        </div>
+    );
+}
+```
+
+> Note: attributes like `value={...}`, `disabled={...}`, `class={...}` accept any Rust expression inside `{}`. Event handlers (`onClick`, `onInput`, etc.) capture signals with `move` so they outlive the component function.
 
 The compiler emits code that clones a `<template>`, navigates to the exact text node, wraps `{count}` in a `create_effect` and attaches the click directly to the real DOM button. The component runs exactly once; each click updates only that text node.
 
