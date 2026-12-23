@@ -1,419 +1,819 @@
 # Solarix — Implementation Plan
 
-**Version:** 1.0 (pre-code)  
-**License:** Apache-2.0 (full text in `LICENSE`)  
-**Target:** WebAssembly (client) + native Rust (server)  
-**Runtime:** browser (real DOM via `web-sys`), no Virtual DOM, no GPUI
+**Version:** `0.1.0`  
+**Status:** Normative implementation contract — pre-code  
+**License:** Apache-2.0  
+**Targets:** WebAssembly client (`wasm32-unknown-unknown`) and native Rust SSR  
+**Edition:** Rust 2024
+
+> This document is normative for Solarix v0.1.0. If an example, README, issue, or implementation note conflicts with this plan or the questionnaire, this plan and the questionnaire take precedence. The compiler must reject unsupported syntax rather than silently reinterpret it.
 
 ---
 
-## 1. Executive Summary
+## 1. Product definition
 
-Solarix is a user-interface library for the web written in Rust. Its differentiator: it compiles **`.rsx`** files (JSX-like markup embedded in Rust) directly into instructions that manipulate the **real browser DOM** via `wasm-bindgen` + `web-sys` in WebAssembly.
+Solarix is a web UI library written in Rust. It introduces `.rsx`, a source format that combines ordinary Rust code with JSX-like HTML markup. The Solarix compiler transpiles `.rsx` into ordinary `.rs` source code. The generated Rust is then compiled by the normal Rust toolchain.
 
-The architecture follows exactly the **SolidJS** technique:
+Solarix renders semantic HTML into the browser's **real DOM** using `wasm-bindgen` and `web-sys`. It does not use a Virtual DOM and does not diff complete UI trees.
 
-1. **At compile time**, static HTML is extracted into a `<template>` cloned **once** in the browser (`document.importNode` / `cloneNode`) — the fastest DOM operation available.
-2. Each dynamic expression `{expr}` is connected **surgically** to the exact node via `create_effect`, which updates only that text node or attribute when the signal changes. The component runs **exactly once at mount time**.
-3. Events (`onClick`, etc.) are attached directly to the real DOM element (`add_event_listener`).
+The v0.1.0 architecture has four defining properties:
 
-Result: 100% semantic and SEO-friendly HTML (`<div>`, `<article>`, `<h1>`, `<button>`), works with normal CSS, Tailwind, screen readers and Google. **SSR + hydration naturally**: the same `.rsx` compiles to fast string concatenation on the server (Axum); in the browser, WASM only finds nodes marked with comments `<!--#-->` and attaches `create_effect` to them (exactly like SolidStart does). Maximum performance: the `Counter` component runs only once on mount; when state changes, only `text_node.set_text_content(...)` executes.
+1. **Compile-time static extraction:** static markup is emitted as an HTML template and cloned once for a client-side component instance.
+2. **Fine-grained updates:** dynamic text and supported dynamic attributes are connected to reactive effects that update only their target DOM node or property.
+3. **Ordinary Rust components and props:** component functions receive normal, statically typed Rust values. Props are not a runtime object, a JavaScript object, or a framework-specific dynamic map.
+4. **One source, two outputs:** the same supported `.rsx` source can be compiled for client DOM output or server HTML output. SSR/hydration is supported only for the explicitly defined v0.1.0 subset.
 
-The previous path ("translator to GPUI") was rejected because:
-- `<canvas>` without SEO, without native accessibility, without standard CSS.
-- The developer is locked into GPUI runtime limitations.
+The library is inspired by SolidJS's fine-grained reactivity and static DOM strategy. This is an architectural inspiration, not a claim of API or implementation compatibility with SolidJS.
 
----
+## 2. Terminology and invariants
 
-## 2. Scope — In and Out of MVP (v0.1.0)
+- **`.rsx` source:** a file containing Rust items and Solarix markup expressions.
+- **Markup expression:** an HTML-like element tree appearing in a Rust expression position.
+- **Component:** a normal Rust function whose body may return a markup expression and whose return type is `DomNode` for client output or the SSR node/output type for server output as defined by the generated target.
+- **Props:** the ordinary Rust function parameter(s) supplied by the caller. In v0.1.0, the recommended and supported component convention is one named props struct passed by value.
+- **Dynamic slot:** a Rust expression inside markup, such as `{props.label}`.
+- **Dynamic attribute:** an attribute whose value is a Rust expression, such as `disabled={props.loading}`.
+- **Event attribute:** an `on...={closure}` attribute compiled to a direct DOM event listener.
+- **Static template:** the static HTML structure emitted by the compiler for one component.
+- **Hydration marker:** a deterministic HTML comment identifying a dynamic SSR location.
+- **Component instance:** one execution of a component function and its resulting DOM nodes/effects/listeners.
 
-### In scope
+The following invariants are mandatory:
 
-| Component | Responsibility |
-|-----------|----------------|
-| `solarix-reactivity` | `create_signal`, `create_effect`, `create_memo`, `untracked`, `batch` (~150 lines, `Rc<RefCell>`, single-threaded) |
-| `solarix-dom` | `clone_template(html)`, `first_child` / `next_sibling` navigation, `set_text_content`, `set_attribute`, `add_event_listener` |
-| `solarix-compiler` | CLI `solarix-c`: reads `.rsx`, emits `.rs`. Two backends: **client** (web-sys) and **server** (HTML strings) |
-| `solarix-ssr` | HTML escaping, optimized `format!()`, hydration markers `<!--#id-->` |
-| `solarix` | Meta-crate re-exporting everything |
-| Examples | `counter`, `todo-list`, `form`, `ssr-axum` (Axum server + WASM client) |
+- A component function executes once when that component instance is created or hydrated. Reactive updates must not rerun the component function.
+- A signal read in a dynamic slot or dynamic attribute is tracked by the effect generated for that slot.
+- Static nodes are not recreated during ordinary signal updates.
+- Event handlers are attached directly to their target DOM elements.
+- The compiler must preserve Rust expression semantics; it must not parse or rewrite the interior of a Rust expression beyond locating its balanced closing brace.
+- Generated code must be deterministic for identical source, compiler version, and options.
+- Unsupported constructs produce actionable compile-time diagnostics.
+- No generated code may depend on a Virtual DOM.
 
-### Out of scope (deliberate, v0.1.0)
+## 3. Version 0.1.0 scope
 
-- Virtual DOM (any form) — this is the central architectural point.
-- GPUI, egui, egui-web or any other GUI toolkit.
-- Inline proc-macro `rsx!` (may come in v0.2; CLI first).
-- Streaming SSR / Suspense / HTML streaming.
-- Multi-threading / `Arc<Mutex>` (WASM in the browser is single-threaded by definition).
-- Router, global state management, CSS-in-JS.
-- Non-web targets (desktop, mobile native).
+### 3.1 Included
 
-> Smaller option not taken: a proc-macro `rsx!` expanding at Rust compile time. Deferred to v0.2 because the `.rsx → .rs` CLI transpiler is simpler to implement, debug and version, and exactly meets what was specified ("transpiler .rsx -> .rs").
+| Area | v0.1.0 contract |
+|---|---|
+| `.rsx` compiler | CLI transpiler from `.rsx` to `.rs`; `client` and `ssr` targets |
+| Rust integration | Rust items, functions, structs, enums, imports, and ordinary Rust expressions outside markup are preserved |
+| Elements | Standard lowercase HTML element names; nested elements; self-closing HTML elements |
+| Static attributes | Quoted string, boolean, and supported literal attributes |
+| Dynamic attributes | `name={rust_expr}` for the explicitly supported attribute categories |
+| Text expressions | `{rust_expr}` inside element content |
+| Components and props | Normal Rust component functions and typed Rust props structs; component calls through Rust expressions inside markup slots |
+| Reactivity | signals, effects, memos, `untracked`, `batch`, explicit effect disposal |
+| DOM | template cloning, node navigation, text updates, attribute/property updates, event listener registration and cleanup |
+| Lists | Rust iterator expressions in dynamic slots, subject to the dynamic-node contract in §7.5 |
+| Conditionals | Rust `if` expressions in dynamic slots, subject to the dynamic-node contract in §7.6 |
+| SSR | escaped HTML string generation for the supported markup subset |
+| Hydration | marker-based attachment to compatible existing DOM; no template replacement |
+| Examples | counter, todo list, form, and Axum SSR/hydration vertical slice |
+| Quality | unit, snapshot, browser, SSR/hydration, formatting, lint, and CI checks |
 
----
+### 3.2 Excluded
 
-## 3. License — Apache-2.0
+The following are explicitly not part of v0.1.0:
 
-All code is under the full **Apache-2.0**, integral text in the `LICENSE` file.
+- Virtual DOM, tree diffing, or a reconciliation runtime.
+- GPUI, egui, desktop-native, or mobile-native rendering.
+- Inline procedural macro `rsx!`.
+- Custom component prop spreading and implicit prop forwarding. JSX-like custom component tags are included in v0.1.0.
+- Multiple root nodes/fragments as a component return value. A component has exactly one root element.
+- `if:` and `for:` directives.
+- Streaming SSR, Suspense, async rendering, and server components.
+- Router, global state manager, CSS-in-JS, and built-in styling system.
+- Web Workers and multi-threaded reactive execution.
+- Automatic keyed reconciliation for dynamic lists.
+- Automatic form-control two-way binding. Input events and state updates are explicit Rust event handlers.
+- Automatic prop generation, runtime prop maps, implicit prop spreading, and JavaScript-style destructuring.
+- Automatic hydration recovery or silent fallback when server/client structures differ.
+- A general-purpose HTML parser or support for arbitrary browser DOM mutation as a reactive source.
 
-Key points for contributors and users:
-- Perpetual, worldwide, non-exclusive, royalty-free grant of copyright and patent rights (in claims necessary to contributions).
-- Redistribution permitted with or without modification, provided a copy of the License accompanies, modified files carry a notice of alteration, and attribution notices (NOTICE) are preserved.
-- Patents: if the user files patent litigation against Solarix, their patent license terminates.
-- "AS IS", no warranties; standard liability limitations.
+## 4. Workspace and crate architecture
 
----
+### 4.1 Repository layout
 
-## 4. Repository Organization (Cargo Workspace)
-
-```
+```text
 solarix/
-├── LICENSE                      # full Apache-2.0
+├── Cargo.toml
+├── Cargo.lock
+├── rust-toolchain.toml
+├── LICENSE
 ├── README.md
-├── IMPLEMENTATION_PLAN.md       # this document
-├── Cargo.toml                   # workspace root (members only)
-├── rust-toolchain.toml          # stable + wasm32-unknown-unknown target
-├── .gitignore
+├── IMPLEMENTATION_PLAN.md
+├── IMPLEMENTATION_QUESTIONNAIRE.md
 ├── crates/
-│   ├── solarix/                 # meta-crate (re-exports reactivity, dom, ssr)
-│   ├── solarix-reactivity/      # signals, effects, memos (~150 lines, std only)
-│   ├── solarix-dom/             # clone_template, DOM navigation, events (wasm-bindgen/web-sys)
-│   ├── solarix-compiler/        # transpiler .rsx -> .rs (CLI solarix-c)
-│   ├── solarix-ssr/             # server-side HTML string generation
-│   └── solarix-macro/           # (v0.2, optional) proc-macro rsx!
+│   ├── solarix/
+│   ├── solarix-reactivity/
+│   ├── solarix-dom/
+│   ├── solarix-compiler/
+│   └── solarix-ssr/
 ├── examples/
 │   ├── counter/
 │   ├── todo-list/
 │   ├── form/
-│   └── ssr-axum/                # Axum server serving HTML + WASM client
-└── tests/                       # integration tests / compiler snapshots
+│   └── ssr-axum/
+└── tests/
+    ├── compiler/
+    ├── fixtures/
+    └── e2e/
 ```
 
-Responsibilities by crate:
+All five published crates must have version `0.1.0`, edition `2024`, and Apache-2.0 licensing. The workspace root is not itself a published crate.
 
-- **`solarix-reactivity`**: zero dependencies (`std` only). Fine-grained reactivity, single-threaded.
-- **`solarix-dom`**: `wasm-bindgen` + `web-sys`. Minimal `web-sys` surface (`document`, `element`, `node`, `text`, `html_element`, `event_target`).
-- **`solarix-compiler`**: `clap` for CLI; lightweight `.rsx` parser (manual initially, or `nom`/`pest` decided in M2 — start manual to avoid heavy dependency).
-- **`solarix-ssr`**: `serde`/`serde_json` for initial-state serialization (hydration).
-- **`solarix`**: public re-exports; no new logic.
+### 4.2 Crate responsibilities
 
----
+**`solarix-reactivity`**
+- Platform-independent reactive primitives.
+- `std` only in the core implementation.
+- Single-threaded `Rc`/`Weak`/`RefCell` model.
+- No dependency on `web-sys` or DOM types.
+- Platform scheduling adapter enabled only for the WASM target.
 
-## 5. Pillar 1 — Reactive System (`solarix-reactivity`)
+**`solarix-dom`**
+- Browser-only DOM wrapper and operations.
+- `DomNode`, template cloning, navigation, text/attribute/property mutation, event listeners.
+- Listener and mount cleanup handles.
+- No parser or compiler logic.
 
-### Principle
+**`solarix-compiler`**
+- `.rsx` lexer/scanner, parser, validation, and Rust code generation.
+- CLI binary named `solarix-c`.
+- No browser runtime dependency.
+- Emits ordinary Rust source and diagnostics.
 
-Single-threaded (WASM in the browser is single-threaded) → `Rc<RefCell<...>>`, no `Arc<Mutex>`, no `Send`/`Sync` or exotic lifetime problems. A `thread_local!` holds the "current effect" during execution, enabling automatic dependency tracking (SolidJS style).
+**`solarix-ssr`**
+- Native HTML escaping and server-side rendering helpers.
+- Safe JSON script payload serialization helpers.
+- No browser APIs.
 
-### Public API
+**`solarix`**
+- Facade/meta-crate.
+- Re-exports public modules and a `prelude`.
+- Does not duplicate runtime implementations.
+
+### 4.3 Dependency direction
+
+```text
+consumer application
+   ├── solarix (facade)
+   ├── generated .rs
+   └── solarix-c (build/dev tool)
+          └── solarix-compiler
+
+solarix (facade)
+   ├── solarix-reactivity
+   ├── solarix-dom       [WASM target]
+   └── solarix-ssr       [native target]
+```
+
+`solarix-reactivity` must not depend on `solarix-dom`. The compiler emits fully qualified paths and must not require wildcard imports in consumer code.
+
+## 5. Public component and props contract
+
+### 5.1 JSX-like custom component elements are supported in v0.1.0
+
+Custom components are first-class markup elements. Their call-site syntax must be JSX-like; users must not need to call component functions manually inside `{...}`.
+
+Source:
 
 ```rust
-pub fn create_signal<T>(value: T) -> (ReadSignal<T>, WriteSignal<T>)
-pub fn create_effect<F>(f: F) where F: FnMut()
-pub fn create_memo<T, F>(f: F) -> Memo<T> where T: PartialEq + Clone
-pub fn untracked<F, R>(f: F) -> R
-pub fn batch<F, R>(f: F) -> R
-
-pub struct ReadSignal<T> { get(&self) -> T where T: Clone }
-pub struct WriteSignal<T> {
-    pub fn set(&self, value: T) where T: Clone
-    pub fn update<F>(&self, f: F) where F: FnOnce(&mut T)
+pub struct ButtonProps {
+    pub label: String,
+    pub primary: bool,
+    pub disabled: bool,
 }
-pub struct Memo<T> { value(&self) -> T where T: Clone }
-```
 
-### Semantics (~150 lines)
+pub fn Button(props: ButtonProps) -> DomNode {
+    <button
+        class={if props.primary { "btn-primary" } else { "btn-secondary" }}
+        disabled={props.disabled}
+    >
+        {props.label}
+    </button>
+}
 
-- `create_signal`: creates `Rc<SignalInner<T>>` where `SignalInner { value: RefCell<T>, subscribers: RefCell<Vec<Weak<RefCell<Effect>>>> }`. `Weak` avoids reference cycles between signal and effects.
-- Reading the signal inside a `create_effect` registers that effect as a subscriber (**tracking**).
-- Writing to the signal marks subscribed effects as "dirty" and schedules re-execution in a **microtask** (automatic batching), avoiding duplicate re-runs in the same tick.
-- `create_effect` runs the function immediately, cleans old dependencies, tracks new ones, and keeps a `dispose` to unsubscribe from old signals.
-- `create_memo` is an effect with a cached value: notifies dependents only if the value changed (`PartialEq`).
-- `untracked` executes without tracking dependencies. `batch` delays notifications until the block ends.
-
-### M1 Acceptance Criterion
-
-A counter (signal + effect writing to DOM) reacts to clicks with exactly one text-node update per click, without re-running the component function.
-
----
-
-## 6. Pillar 2 — `.rsx` Compiler (`solarix-compiler`)
-
-### Input example (`App.rsx`)
-
-```rust
-pub fn Counter() -> DomNode {
-    let (count, set_count) = create_signal(0);
-
-    <div class="box">
-        <h1>Fixed Title</h1>
-        <p>Value: {count}</p>
-        <button onClick={move |_| set_count.update(|n| *n += 1)}>
-            Add
-        </button>
+pub fn Toolbar(props: ToolbarProps) -> DomNode {
+    <div class="toolbar">
+        <Button
+            label={"Salvar".to_string()}
+            disabled={props.disabled}
+            primary={props.primary}
+        />
     </div>
 }
 ```
 
-### Generated client output (`.rs`)
+The compiler transforms a custom element into an ordinary Rust component call and a props struct literal. Conceptually:
 
 ```rust
-pub fn Counter() -> DomNode {
-    let (count, set_count) = create_signal(0);
+Button(ButtonProps {
+    label: "Salvar".to_string(),
+    disabled: props.disabled,
+    primary: props.primary,
+})
+```
 
-    // 1. Static structure via native browser <template> (single clone, ultra fast)
-    let root = clone_template(r#"<div class="box"><h1>Fixed Title</h1><p>Value: <!></p><button>Add</button></div>"#);
+This is generated output, not the syntax users are expected to write.
 
-    // 2. Navigate to exact nodes (firstChild / nextSibling)
-    let p_node = root.first_child().unwrap().next_sibling().unwrap();
-    let text_node = p_node.first_child().unwrap().next_sibling().unwrap(); // the <!> node
-    let btn_node = p_node.next_sibling().unwrap();
+### 5.2 Component and props naming convention
 
-    // 3. Surgical reactivity: only this text_node is updated
-    create_effect(move || {
-        text_node.set_text_content(Some(&count.get().to_string()));
-    });
+For v0.1.0, a custom component tag resolves using a deterministic convention:
 
-    // 4. Event attached directly to the real DOM element
-    add_event_listener(&btn_node, "click", move |_| set_count.update(|n| *n += 1));
+- `<Button ... />` resolves to the Rust function `Button` and the props type `ButtonProps` in the same lexical/module scope.
+- `<ui::Button ... />` resolves to `ui::Button` and `ui::ButtonProps`.
+- The component identifier must begin with an uppercase Unicode/Rust identifier character; lowercase standard HTML tags are native elements.
+- The compiler does not generate the component function or props struct.
+- The function must accept exactly one parameter of the matching props type. Its return type must be the active target's component node type.
+- Rust name resolution and `rustc` remain authoritative for visibility, imports, type compatibility, and ownership.
 
-    root
+No runtime component registry is required. The compiler emits a normal Rust path call. A custom component tag that cannot be resolved by this convention is a compile error with a source location.
+
+### 5.3 Attribute-to-prop mapping
+
+Each custom component attribute maps directly to a field in its `Props` struct:
+
+```rust
+<Avatar user_id={props.user_id} size={32} disabled={false} />
+```
+
+Conceptually generates:
+
+```rust
+Avatar(AvatarProps {
+    user_id: props.user_id,
+    size: 32,
+    disabled: false,
+})
+```
+
+Rules:
+
+1. Custom component attributes must use valid Rust field identifiers. Their names are not HTML-normalized or automatically renamed.
+2. Attribute values must be Rust expressions in braces (`field={expr}`), or supported literal shorthand as defined below. The recommended and unambiguous form is always `{expr}`.
+3. Duplicate props are compile-time errors.
+4. The compiler does not invent defaults. Missing required fields and unknown fields are rejected by generated Rust type checking; the compiler should additionally diagnose them when it has enough information.
+5. Prop spreading (`{..props}`), implicit forwarding, and JavaScript-style destructuring are not supported in v0.1.0.
+6. `key` has no special reconciliation meaning in v0.1.0. It is an ordinary prop only if the props struct declares it.
+7. Event-looking names on a custom component, such as `on_click`, are ordinary Rust props. They are not automatically attached as DOM listeners by the caller. The child component decides how to use them.
+
+### 5.4 Children contract
+
+JSX-style children are supported. When a custom component has children, the compiler supplies them through a reserved `children` field in the component's props struct:
+
+```rust
+pub struct ButtonProps {
+    pub disabled: bool,
+    pub primary: bool,
+    pub children: Children,
+}
+
+pub fn Button(props: ButtonProps) -> DomNode {
+    <button disabled={props.disabled} class={if props.primary { "primary" } else { "secondary" }}>
+        {props.children}
+    </button>
+}
+
+pub fn Toolbar(props: ToolbarProps) -> DomNode {
+    <div>
+        <Button disabled={props.disabled} primary={props.primary}>
+            {props.label}
+        </Button>
+    </div>
 }
 ```
 
-### Compiler phases
+The compiler conceptually generates a `ButtonProps` literal whose `children` field is a `Children` value containing the compiled child content. `Children` is a Solarix target-aware public type re-exported from the facade: its client representation owns one or more DOM nodes; its SSR representation owns already-rendered, safely composed child output. This is a rendering payload abstraction, not a Virtual DOM and is never diffed.
 
-1. **Parse** the `.rsx`: separate static markup chunks from Rust expressions inside `{}` and dynamic attributes `on*={...}` / `attr={...}`.
-2. **Static/dynamic separation**: fixed HTML becomes the `<template>` string. Each `{expr}` becomes a placeholder position (`<!>`) with a sequential, stable ID.
-3. **Navigation path computation**: from `root`, the compiler emits the sequence of `first_child()` / `next_sibling()` that reaches each dynamic node, in template appearance order.
-4. **Client codegen**: emits `clone_template`, node navigation, one `create_effect` per dynamic expression (text or attribute via `set_attribute`) and one `add_event_listener` per `on*` attribute.
-5. **Server codegen (SSR)**: same reading, emits optimized `format!()` with HTML escaping and hydration markers `<!--#id-->` at dynamic points.
+Children rules:
 
-### Control flow in MVP (v0.1.0)
+- A component with child content must declare `pub children: solarix::Children` (or the equivalent imported public type) in its props struct.
+- A component without child content does not receive an implicit `children` field; its props struct need not declare one.
+- Supplying children to a component whose props struct has no `children` field is an error.
+- Text, dynamic text expressions, native elements, and nested custom components may appear as children.
+- Adjacent text nodes may be coalesced, but child order is preserved.
+- `Children` can be rendered with `{props.children}` in the component body.
+- Children are not automatically cloned. Ownership follows normal Rust rules; a component that needs repeated use must use an explicit supported clone operation.
 
-- `{expr}` in element text and attributes.
-- `on*` for events.
-- Simple loops via Rust iteration (`items.iter().map(...)` generating nodes).
-- Conditionals via Rust ternary expression inside `{}`.
+### 5.5 Native elements versus custom components
 
-> Anything beyond that (Solid-style `if:` / `for:` directives) is deferred to v0.2. Keep the compiler small and predictable.
+- Lowercase tags (`div`, `button`, `input`, `svg`, etc.) compile to DOM/SSR elements.
+- Uppercase tags (`Button`, `Card`) and qualified uppercase paths (`ui::Button`) compile to component calls.
+- A lowercase custom component name is not supported in v0.1.0 because it is ambiguous with HTML.
+- Native element attributes follow HTML/DOM attribute rules. Custom component attributes follow Rust props-field rules. These are separate validation paths.
 
----
+### 5.6 Component return type and target model
 
-## 7. Pillar 3 — SSR + Hydration (`solarix-ssr`)
+Client components return `solarix_dom::DomNode`. Native SSR components return the SSR target's node/output type. `solarix::Children` and the facade's target-specific aliases must resolve to the correct target representation under conditional compilation. The implementation must provide a compiling example proving the shared component/props strategy; it must not pretend the WASM-only `DomNode` is available on native targets.
 
-### Server (Axum)
+### 5.7 Lifecycle and ownership
 
-The same `.rsx` compiles in **SSR** mode and emits pure HTML:
+- A component function executes once per component instance.
+- A component invoked from a custom tag is an ordinary Rust call emitted by the compiler.
+- Effects and DOM listeners created during component construction must be owned by the relevant component/mount cleanup scope.
+- Child component cleanup must be associated with its parent subtree so unmounting a parent disposes descendant effects and listeners.
+- If automatic ownership scopes cannot be completed for v0.1.0, the implementation must define an explicit cleanup API and must not claim automatic recursive cleanup.
 
-```html
-<div class="box">
-  <h1>Fixed Title</h1>
-  <p>Value: <!--#0--></p>
-  <button>Add</button>
+
+## 6. `.rsx` source language contract
+
+### 6.1 File model
+
+A `.rsx` file is Rust source with markup expressions. Rust declarations and statements remain Rust. A markup element tree is accepted where a Rust expression is expected.
+
+The compiler must not treat all angle-bracket sequences as markup. Markup parsing is entered only in a recognized expression position and when the token sequence begins a valid lowercase HTML element according to the grammar. Rust generic syntax must not be misclassified.
+
+### 6.2 Elements and custom component tags
+
+Supported forms:
+
+```rust
+<div></div>
+<div />
+<input />
+<div><span>Text</span></div>
+```
+
+Rules:
+- Standard lowercase HTML tags are treated as DOM elements.
+- Tag names are case-sensitive.
+- Opening and closing names must match exactly.
+- Void HTML elements may be self-closing or use the accepted void-element syntax; they must not contain children.
+- Uppercase component tags and qualified uppercase component paths are parsed as custom components and resolved using the `Component` / `ComponentProps` convention in §5.
+- Exactly one root element is required for a component's markup return expression.
+
+### 6.3 Attributes
+
+For lowercase native HTML elements, attributes follow the DOM rules below. For uppercase custom component tags, attributes are Rust props fields and follow §5.3; the compiler must not apply HTML boolean-attribute or name-normalization rules to component props.
+
+Static attributes:
+
+```rust
+<div class="panel" title="Account" />
+<button disabled />
+```
+
+Dynamic attributes:
+
+```rust
+<input value={name.get()} />
+<button disabled={props.disabled} />
+<div class={if active { "active" } else { "idle" }} />
+```
+
+Contract:
+- Attribute names are preserved as written, except where a documented DOM property mapping is required.
+- Quoted static values are HTML-escaped by the relevant backend.
+- Boolean HTML attributes use presence/absence semantics.
+- Dynamic values must have a supported, unambiguous conversion. `bool` is supported for boolean attributes; string-like values are supported for string attributes. Other types require explicit conversion in the Rust expression.
+- Event attributes are recognized by the `on` prefix followed by a non-empty event name, e.g. `onClick`, `onInput`.
+- Event handlers must be Rust closures compatible with the runtime listener signature.
+- Duplicate attributes are compile-time errors.
+- Spread attributes are not supported.
+
+### 6.4 Text and expression slots
+
+```rust
+<p>Hello</p>
+<p>Hello, {props.name}</p>
+<p>{count.get()}</p>
+```
+
+- `{...}` contains a Rust expression, not a Solarix-specific expression language.
+- Braces are balanced with awareness of Rust strings, raw strings, character literals, comments, and nested delimiters.
+- A dynamic text expression must be convertible to display text using the documented `Display`-based contract or an explicit `.to_string()`.
+- The compiler emits a dedicated text node/marker for each dynamic text slot.
+- Adjacent static text may be coalesced; dynamic slots must remain distinct.
+
+### 6.5 Rust expression scanner
+
+The scanner must correctly handle:
+- nested `{}`, `()`, and `[]`;
+- normal and raw string literals;
+- escaped quotes and backslashes;
+- character literals and lifetimes;
+- line and block comments, including nested block comments;
+- closures and `move` closures;
+- generic expressions containing `>`;
+- `if/else`, `match`, and method chains.
+
+The scanner's responsibility is to find the matching expression boundary. Rust syntax/type correctness remains the responsibility of `rustc`, except for Solarix-specific structural validation.
+
+### 6.6 Loops and lists
+
+Rust iteration is allowed inside a dynamic slot:
+
+```rust
+<ul>
+    {props.items.iter().map(|item| {
+        <li>{item}</li>
+    })}
+</ul>
+```
+
+The v0.1.0 contract is intentionally limited:
+- The expression must produce the documented iterable of `DomNode` values or the supported display-node collection type.
+- The compiler/runtime inserts the resulting nodes into a dynamic container/anchor range.
+- Each update replaces the contents of that dynamic range; it does not perform keyed reconciliation.
+- Stable identity, keyed diffing, incremental list updates, and preservation of per-item local state are not guaranteed.
+- The iterator expression is evaluated when its owning effect reruns. It must read reactive dependencies to rerun.
+- SSR renders the current collection in order and emits hydration markers for the dynamic range.
+
+### 6.7 Conditional rendering
+
+Rust `if/else` expressions are allowed inside a dynamic slot:
+
+```rust
+<div>
+    {if props.show {
+        <p>{props.message}</p>
+    } else {
+        <p>Nothing to show</p>
+    }}
 </div>
-<script id="__SOLARIX_STATE__">{"count":0}</script>
 ```
 
-IDs (`#0`, `#1`, …) are **deterministic**, generated by the compiler from the node position in the template — identical on server and client.
+- Both branches must resolve to the same supported node representation.
+- The condition is reactive only if it reads a signal/memo while the generated effect is active.
+- On change, the dynamic range is replaced; no Virtual DOM diff is performed.
+- A branch may return one element or a supported node collection only if that return shape is explicitly accepted by the compiler type contract.
+- Empty fragments are not supported in v0.1.0; use an explicit empty element or a documented empty dynamic range.
 
-### Browser (hydration)
+### 6.8 Unsupported syntax diagnostics
 
-WASM does **not** re-clone the template from scratch. It:
-1. Receives HTML already mounted by the server.
-2. Finds nodes by markers `<!--#id-->` in the existing DOM.
-3. Attaches `create_effect` to these nodes and reconnects events.
+The compiler must reject, with source location and actionable message:
+- custom component tags that violate the component/props naming convention;
+- fragments/multiple roots;
+- `if:`/`for:` directives;
+- spread attributes;
+- malformed or mismatched tags;
+- unsupported dynamic attribute types;
+- unsupported expression result types;
+- malformed event handlers;
+- invalid void-element children.
 
-Result: immediate interactivity without duplicating HTML, exactly like SolidStart. In development, the compiler emits a warning if client marker count doesn't match server count (hydration mismatch).
+## 7. Compiler architecture and CLI
 
----
+### 7.1 CLI
 
-## 8. Milestone Schedule
+Canonical command:
 
-| Milestone | Deadline | Deliverables | Acceptance criterion |
-|-----------|----------|--------------|----------------------|
-| **M1 — Reactive core + DOM** | Weeks 1–2 | `solarix-reactivity`, `solarix-dom`; unit tests (signals, effects, memos, batch, untracked) | Reactive counter works in headless browser (`wasm-bindgen-test`); one click = one text-node update |
-| **M2 — `.rsx` compiler** | Weeks 3–5 | `solarix-compiler` CLI (`.rsx → .rs`), client and server backends | Transpiles the counter example; client output mounts DOM identical to input; server output generates HTML with markers |
-| **M3 — Hydration + SSR** | Weeks 6–7 | `solarix-ssr`; `ssr-axum` example (server + WASM client) | Page served by Axum hydrates on client; clicking the button works without remounting DOM |
-| **M4 — Examples, docs, release** | Week 8 | Examples `counter`, `todo-list`, `form`; README; clippy/fmt; tag `v0.1.0` | `cargo test --all-targets` green; `cargo clippy --all-targets` clean; `cargo fmt --check` OK |
+```bash
+solarix-c --target client input.rsx -o src/generated/input.rs
+solarix-c --target ssr input.rsx -o src/generated/input_ssr.rs
+```
 
-**Total estimated:** ~8 weeks.
+Required options:
+- `--target <client|ssr>` (required);
+- input `.rsx` path (required);
+- `-o, --output <path>` (required for v0.1.0);
+- `--check` may validate without writing output if implemented, but is not required.
 
----
+Unknown targets, missing files, invalid UTF-8, and write failures must return non-zero exit codes with diagnostics.
 
-## 9. Dependency Stack
+### 7.2 Pipeline
 
-| Crate | Use |
-|-------|-----|
-| `wasm-bindgen`, `web-sys` | Official browser bindings (client) |
-| `clap` | CLI of the `solarix-c` transpiler |
-| `serde`, `serde_json` | Initial state for hydration (SSR) |
-| `wasm-bindgen-test` | Headless browser tests |
-| `axum` | SSR server example (example only) |
-| `clippy`, `rustfmt` | Code quality |
+1. Read source and preserve source spans.
+2. Lex Rust-aware delimiters and identify markup expression boundaries.
+3. Parse markup into a small internal AST.
+4. Validate tags, attributes, expression positions, roots, and supported constructs.
+5. Build deterministic node/slot metadata.
+6. Generate client or SSR Rust.
+7. Write output atomically where practical.
+8. Return diagnostics with file, line, column, and source excerpt.
 
-In `web-sys`, enable **only** the required DOM features (`Element`, `Node`, `Text`, `HtmlElement`, `EventTarget`, `Document`, `Window`) to control WASM size.
+### 7.3 Parser strategy
 
----
+Use a hand-written recursive-descent parser for the markup grammar and a dedicated Rust-aware brace scanner for embedded expressions. Do not use regular expressions as the primary parser.
 
-## 10. Testing Strategy
+The compiler may use a small tokenization dependency if justified, but the v0.1.0 baseline should avoid parsing arbitrary Rust ASTs. Rust expressions are preserved as source slices and validated by `rustc`.
 
-1. **Unit (reactivity):** `create_signal` notifies effects; `create_memo` notifies only when value changes; `batch` groups notifications; `untracked` doesn't track; dispose removes subscription (no `Rc` leak).
-2. **Compiler snapshots:** `.rsx` input → expected `.rs` output (tree string comparison).
-3. **E2E (DOM):** mount counter in browser, click button, verify `text_content` of the exact node; verify the component function did not run again.
-4. **SSR/hydration:** generated HTML contains markers `<!--#id-->`; hydration finds nodes without creating duplicates; marker-count mismatch emits a warning in console (dev mode).
-5. **CI:** `cargo test --all-targets`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`, `wasm-pack test --headless` (when WASM target is configured).
+### 7.4 Determinism
 
----
+- Slot IDs are assigned in depth-first source order.
+- IDs start at `0` for each component output.
+- The same source and compiler version produce the same IDs and generated code.
+- Client and SSR backends must share the same slot traversal algorithm.
+- IDs are not global across the page; hydration lookup is scoped to the component/root instance or uses an explicitly collision-safe scheme.
 
-## 11. Risks and Mitigations
+### 7.5 Client code generation
 
-| Risk | Mitigation |
-|------|------------|
-| WASM is single-threaded; `Rc<RefCell>` is not `Send`/`Sync` | Document Solarix as **web-only** (`wasm32-unknown-unknown`). Never force `Send`/`Sync`. If workers are ever needed, migrate to `Arc<Mutex>` at that specific point. |
-| `first_child`/`nextSibling` navigation breaks if template changes | The path is generated by the compiler from the static template of the own `.rsx`. Static contract compiler ↔ runtime; any `.rsx` change recompiles and regenerates the path. |
-| SSR vs client mismatch (broken hydration) | Deterministic, stable IDs; marker-count validation in dev-mode; explicit console warning on mismatch. |
-| WASM binary size | `web-sys` with minimal features; `wasm-opt` in release. |
-| Complex Rust expressions inside `{}` | Compiler emits `{expr}` as an opaque block inside the `create_effect` closure. Regular Rust limitations apply; document in README. |
+Client output must:
+1. Build a static HTML template for the static portions of the component.
+2. Clone the template once per component instance.
+3. Resolve target nodes using generated navigation paths or a stable internal marker strategy.
+4. Create effects for dynamic text and dynamic attributes.
+5. Attach event listeners directly to their elements.
+6. Retain effect/listener handles for component cleanup.
 
----
+Generated code must not re-run the component function on signal changes.
 
-## 12. v0.1.0 Delivery Checklist
+### 7.6 SSR code generation
 
-- [ ] `LICENSE` (full Apache-2.0) + `README.md`
-- [ ] Cargo workspace with 5 crates compiling independently
-- [ ] `solarix-reactivity`: signal, effect, memo, untracked, batch + tests
-- [ ] `solarix-dom`: `clone_template`, navigation, attributes, events
-- [ ] `solarix-compiler`: CLI transpiles `.rsx → .rs` (client + server)
-- [ ] Example `counter` running on client WASM
-- [ ] Example `ssr-axum`: server emits HTML, client hydrates, button works
-- [ ] `cargo test --all-targets` green
-- [ ] `cargo clippy --all-targets -- -D warnings` clean
-- [ ] `cargo fmt --check` clean
-- [ ] Tag `v0.1.0` in repository
+SSR output must:
+1. Build HTML using `String::with_capacity` and `push_str`.
+2. Escape all untrusted text and attribute values.
+3. Emit deterministic markers around dynamic ranges/slots.
+4. Serialize only explicitly registered initial state.
+5. Avoid serializing arbitrary component props or closures automatically.
+6. Generate valid HTML for the supported subset.
 
----
+The precise state-registration API must be explicit. The compiler must not assume it can discover all signals or serialize arbitrary `T`. A signal is serialized only when the application explicitly supplies it to the SSR state collector through the public API.
 
-## 13. Immediate Next Steps
+## 8. Reactive runtime (`solarix-reactivity`)
 
-1. Create `LICENSE`, `README.md`, `Cargo.toml` (workspace) and crate manifests (this plan).
-2. Write `solarix-reactivity` (~150 lines) and its tests.
-3. Write `solarix-dom` (`clone_template` + helpers).
-4. Implement `solarix-compiler` v0.1 (client backend first).
+### 8.1 Public API
 
----
-
-## Appendix A — Complete Example: Counter
-
-**Input (`counter.rsx`):**
+The following API is normative, with bounds shown:
 
 ```rust
-pub fn Counter() -> DomNode {
-    let (count, set_count) = create_signal(0);
+pub fn create_signal<T: 'static>(value: T) -> (ReadSignal<T>, WriteSignal<T>);
 
-    <div class="box">
-        <h1>Counter</h1>
-        <p>Value: {count}</p>
-        <button onClick={move |_| set_count.update(|n| *n += 1)}>Add</button>
-    </div>
+impl<T: Clone + 'static> ReadSignal<T> {
+    pub fn get(&self) -> T;
+}
+
+impl<T: 'static> WriteSignal<T> {
+    pub fn set(&self, value: T);
+    pub fn update<F: FnOnce(&mut T)>(&self, f: F);
+}
+
+pub fn create_effect<F: FnMut() + 'static>(f: F) -> EffectHandle;
+
+pub fn create_memo<T, F>(f: F) -> Memo<T>
+where
+    T: PartialEq + Clone + 'static,
+    F: FnMut() -> T + 'static;
+
+impl<T: Clone + 'static> Memo<T> {
+    pub fn get(&self) -> T;
+}
+
+pub fn untracked<F: FnOnce() -> R, R>(f: F) -> R;
+pub fn batch<F: FnOnce() -> R, R>(f: F) -> R;
+
+impl EffectHandle {
+    pub fn dispose(&self);
 }
 ```
 
-**What happens in production:**
-1. Server generates HTML with `<!--#0-->` in place of `{count}`.
-2. Browser receives the HTML, clones the template once, finds the text node of marker `#0`, attaches a `create_effect` that calls `set_text_content` only there when `count` changes.
-3. The button click calls `set_count.update(...)`; the effect runs; the browser repaints only that text. Component executed exactly once.
+If the implementation exposes `Memo::value()` as an alias, it must also expose/document `get()` consistently; one name must be canonical in examples and tests. v0.1.0 canonical name is `get()`.
 
----
+### 8.2 Tracking model
 
-## Appendix B — Reactive System Skeleton (~150 lines)
+- A thread-local active effect identifies the current subscriber during effect execution.
+- Signals keep weak references to subscribers to avoid strong reference cycles.
+- Each effect tracks the signals it currently depends on.
+- Before rerun, old subscriptions are detached; dependencies are collected again.
+- An RAII guard restores the previous active effect even if user code panics.
+- Reads outside an active effect do not subscribe.
+- `untracked` temporarily disables tracking and restores the prior tracking context.
+- Recursive/re-entrant effect execution must be prevented or explicitly diagnosed.
+
+### 8.3 Scheduling and batching
+
+- Browser writes enqueue dirty effects and schedule one microtask flush.
+- Multiple writes before the flush are coalesced.
+- `batch` delays flushing until the outermost batch exits.
+- Native tests use a deterministic synchronous/manual scheduler. The behavior must be documented and tested; tests must not rely on browser microtasks.
+- Effects are deduplicated in the pending queue.
+- Flush must have a documented policy for effects that write to signals during a flush.
+
+### 8.4 Memo semantics
+
+- A memo caches its last computed value.
+- It recomputes when one of its tracked dependencies changes.
+- Downstream subscribers are notified only when the new value is not equal to the cached value.
+- Memo dependency tracking must not accidentally subscribe the memo's computation as an ordinary downstream effect.
+- Cyclic memo dependencies are unsupported and must not cause an infinite flush.
+
+### 8.5 Disposal and cleanup
+
+- `EffectHandle::dispose()` is idempotent.
+- Disposal detaches the effect from every subscribed signal and pending queue.
+- Disposed effects never run again.
+- DOM listener handles remove the listener and release the retained `Closure`.
+- Component cleanup disposes all owned effects and listeners.
+- `Drop` may perform best-effort cleanup, but explicit disposal is the guaranteed contract.
+
+### 8.6 Panic safety
+
+RAII guards must restore current-effect and batch-depth state during unwinding. The runtime must not leave the thread-local tracking state corrupted after a panic. WASM panic/abort configurations must be documented.
+
+## 9. DOM runtime (`solarix-dom`)
+
+### 9.1 Node wrapper
 
 ```rust
-use std::cell::{RefCell, RefMut};
-use std::rc::{Rc, Weak};
-
-thread_local! {
-    static CURRENT_EFFECT: RefCell<Option<Weak<RefCell<Effect>>>> = RefCell::new(None);
-}
-
-struct Effect {
-    run: RefCell<Box<dyn FnMut()>>,
-    deps: RefCell<Vec<Weak<RefCell<SignalAny>>>>,
-    dirty: RefCell<bool>,
-}
-
-struct SignalInner<T> {
-    value: RefCell<T>,
-    subscribers: RefCell<Vec<Weak<RefCell<Effect>>>>,
-}
-
-pub struct Signal<T> { inner: Rc<SignalInner<T>> }
-pub struct ReadSignal<T> { signal: Signal<T> }
-pub struct WriteSignal<T> { signal: Signal<T> }
-
-pub fn create_signal<T>(value: T) -> (ReadSignal<T>, WriteSignal<T>) {
-    let inner = Rc::new(SignalInner {
-        value: RefCell::new(value),
-        subscribers: RefCell::new(Vec::new()),
-    });
-    (
-        ReadSignal { signal: Signal { inner: inner.clone() } },
-        WriteSignal { signal: Signal { inner } },
-    )
-}
-
-impl<T> ReadSignal<T> {
-    pub fn get(&self) -> T where T: Clone {
-        CURRENT_EFFECT.with(|slot| {
-            if let Some(eff) = slot.borrow().as_ref().and_then(|w| w.upgrade()) {
-                self.signal.inner.subscribers.borrow_mut().push(Rc::downgrade(&eff));
-            }
-        });
-        self.signal.inner.value.borrow().clone()
-    }
-}
-
-impl<T> WriteSignal<T> {
-    pub fn set(&self, value: T) where T: Clone {
-        *self.signal.inner.value.borrow_mut() = value;
-        Self::notify(&self.signal);
-    }
-    pub fn update<F>(&self, f: F) where F: FnOnce(&mut T) {
-        f(&mut *self.signal.inner.value.borrow_mut());
-        Self::notify(&self.signal);
-    }
-    fn notify(signal: &Signal<T>) {
-        let subs: Vec<_> = signal.inner.subscribers.borrow().iter()
-            .filter_map(|w| w.upgrade()).collect();
-        for eff in subs { *eff.dirty.borrow_mut() = true; }
-        schedule_flush();
-    }
-}
-
-pub fn create_effect<F>(f: F) where F: FnMut() {
-    let effect = Rc::new(RefCell::new(Effect {
-        run: RefCell::new(Box::new(f)),
-        deps: RefCell::new(Vec::new()),
-        dirty: RefCell::new(false),
-    }));
-    run_effect(&effect);
-    CURRENT_EFFECT.with(|slot| *slot.borrow_mut() = Some(Rc::downgrade(&effect)));
-}
-
-fn run_effect<T>(effect: &Rc<RefCell<Effect>>) {
-    // clear old deps, run fn with CURRENT_EFFECT set, re-attach subscribers
-    // (impl ~30 lines: swap deps, execute, re-raise subscribers)
-}
-
-pub fn create_memo<T, F>(f: F) -> Memo<T> where T: PartialEq + Clone {
-    // effect with cache; notifies dependents only if value changed
-    unimplemented!()
-}
-pub fn untracked<F, R>(f: F) -> R { /* CURRENT_EFFECT = None during f */ unimplemented!() }
-pub fn batch<F, R>(f: F) -> R { /* delays flush until end of block */ unimplemented!() }
-pub struct Memo<T> { /* ... */ }
-
-fn schedule_flush() { /* microtask via wasm-bindgen / queue_microtask */ }
+pub struct DomNode(web_sys::Node);
 ```
 
-> This skeleton is intentionally empty and is not final production code; it serves as the contract for M1. The real implementation fills `run_effect`, `schedule_flush` (browser microtask) and `dispose` handling.
+The inner field is private. Public conversion/access methods must be minimal and checked. `DomNode` is WASM-only and must not leak into native SSR public signatures.
+
+### 9.2 Required operations
+
+- `clone_template(html: &str) -> Result<DomNode, JsValue>`
+- `first_child(&self) -> Option<DomNode>`
+- `next_sibling(&self) -> Option<DomNode>`
+- `set_text_content(&self, text: &str) -> Result<(), JsValue>`
+- `set_attribute(&self, name: &str, value: &str) -> Result<(), JsValue>`
+- `remove_attribute(&self, name: &str) -> Result<(), JsValue>`
+- `add_event_listener<F>(...) -> Result<EventListenerHandle, JsValue>`
+
+The implementation must distinguish text-node mutation from element text-content replacement. Dynamic text slots should target a dedicated `Text` node so that setting text cannot erase sibling elements.
+
+### 9.3 Event listeners
+
+Canonical contract:
+
+```rust
+pub fn add_event_listener<F>(
+    element: &DomNode,
+    event: &str,
+    handler: F,
+) -> Result<EventListenerHandle, JsValue>
+where
+    F: FnMut(web_sys::Event) + 'static;
+```
+
+`EventListenerHandle` owns the `Closure` and removes the listener on disposal/drop. Do not call `Closure::forget()` unconditionally.
+
+Event casts remain explicit in user Rust code. The runtime must not claim that every event target is an input element.
+
+### 9.4 Template and node navigation
+
+- Use a native `<template>` element and clone `template.content()` deeply.
+- Do not use `DOMParser` for normal template cloning.
+- Navigation paths must be generated from the parsed static tree, not guessed from whitespace.
+- Whitespace normalization must be deterministic. The compiler must either preserve meaningful text nodes or normalize them consistently in both generated paths and template HTML.
+- Dynamic slots require stable anchors/placeholder nodes that survive navigation.
+- Browser HTML parsing behavior for table/select/void elements must be covered by tests where relevant.
+
+## 10. SSR and hydration (`solarix-ssr`)
+
+### 10.1 Escaping
+
+Escape `&`, `<`, `>`, `"`, and `'` in text and attribute contexts. Text and attribute escaping must be separate functions if their rules differ. Escaping must be unit-tested.
+
+### 10.2 State serialization
+
+- Use `serde`/`serde_json` only for explicitly registered serializable state.
+- State registration requires `Serialize` and a stable key.
+- The serialized payload is emitted in `<script id="__SOLARIX_STATE__" type="application/json">`.
+- Escape the payload safely for script-element context, including closing-script sequences and characters that can terminate or alter the script context.
+- The client reads and deserializes the state before creating hydration effects.
+- Do not promise automatic serialization of every signal.
+
+### 10.3 Markers and hydration
+
+- Marker IDs are deterministic and assigned in depth-first order per component template.
+- Marker scheme must distinguish dynamic text nodes from dynamic ranges (lists/conditionals).
+- Hydration must scope marker lookup to the component root or use collision-safe component instance identifiers.
+- Client and server must agree on marker kind, order, and nesting.
+- Hydration attaches effects/listeners to existing nodes; it must not clone a second copy of the server-rendered tree.
+- A structural mismatch is a hydration error in development and a controlled failure in production. Silent duplicate rendering is forbidden.
+- Hydration must not assume browser DOM node indexes remain valid if the browser parser normalizes invalid HTML. Only valid supported HTML structures are guaranteed.
+
+### 10.4 Important v0.1.0 limitation
+
+SSR/hydration is guaranteed only for components and expressions supported by both backends. Any construct that depends on browser-only APIs, non-serializable initial state, or nondeterministic output must be excluded from the hydration contract or explicitly marked client-only. The implementation must not advertise universal hydration.
+
+## 11. Consumer integration
+
+### 11.1 Client
+
+A consumer:
+1. declares ordinary Rust component functions and props structs in `.rsx`;
+2. runs `solarix-c --target client`;
+3. includes generated `.rs` from its Rust module tree;
+4. builds the client for `wasm32-unknown-unknown`;
+5. mounts the root component into a selected DOM container.
+
+### 11.2 SSR application
+
+The example uses three consumer crates:
+
+```text
+app/
+├── ui/       # shared component source and props definitions
+├── server/   # native Axum server and SSR output
+└── client/   # WASM entry point and hydration
+```
+
+The exact sharing strategy must avoid compiling a WASM-only `DomNode` component signature as native SSR. Use target-specific generated modules/type aliases or separate generated entry modules, as specified by the compiler integration example.
+
+### 11.3 Build integration
+
+- CLI invocation is the required baseline.
+- A `build.rs` helper is optional and not required for v0.1.0.
+- Generated files should live under `src/generated/` and should be reproducible.
+- Generated output should not be hand-edited.
+- Workspace path dependencies are sufficient for the initial examples; crates.io publication is a release task only if the project owner elects to publish.
+
+## 12. Testing and acceptance
+
+### 12.1 Reactive unit tests
+
+Test:
+- signal get/set/update;
+- dependency tracking and re-tracking after conditional dependency changes;
+- effect deduplication;
+- batch coalescing and nested batches;
+- untracked behavior;
+- memo equality short-circuit;
+- effect disposal and subscriber cleanup;
+- panic-safe tracking/batch guards;
+- writes during flush and re-entrancy policy.
+
+### 12.2 Compiler snapshots
+
+For every supported syntax class, assert `.rsx` input → exact `.rs` output:
+- static element trees;
+- static and dynamic attributes;
+- dynamic text;
+- event handlers;
+- custom component tags with props and children;
+- lists;
+- conditionals;
+- void elements;
+- escaping;
+- malformed syntax diagnostics;
+- client and SSR outputs.
+
+### 12.3 Browser E2E
+
+- Counter mounts once.
+- One click changes the intended text node.
+- Unrelated static nodes retain identity.
+- Dynamic attributes update correctly.
+- Input event updates a signal and dependent text.
+- Listener cleanup prevents callbacks after disposal.
+- Conditional/list dynamic ranges update without duplicate nodes.
+
+### 12.4 SSR/hydration
+
+- HTML escaping is correct.
+- State payload is safe against script termination.
+- Marker IDs and marker kinds match across targets.
+- Hydration does not duplicate nodes.
+- Existing node identity is preserved.
+- Mismatch produces the documented error.
+- A hydrated counter responds to events.
+
+### 12.5 Required quality gates
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --all-targets
+wasm-pack test --headless --chrome
+```
+
+If a browser runner is unavailable in a local environment, CI must run the browser test. A release cannot claim the browser acceptance criterion passed solely from native tests.
+
+## 13. Milestones
+
+| Milestone | Deliverables | Exit criteria |
+|---|---|---|
+| M1 — Reactive core and DOM | `solarix-reactivity`, `solarix-dom` | Reactive unit tests pass; browser counter updates one text node; cleanup works |
+| M2 — Compiler | parser, validator, CLI, client/SSR codegen | Snapshot suite passes for all v0.1.0 syntax; unsupported syntax produces diagnostics |
+| M3 — SSR and hydration | `solarix-ssr`, state collector, marker protocol, Axum example | Server HTML hydrates existing nodes without duplication; event interaction works |
+| M4 — Examples and release | examples, docs, CI, crate metadata | All quality gates pass; docs and examples match this contract; tag `v0.1.0` |
+
+Dates are intentionally omitted. Milestones are complete only when their exit criteria pass, not when a calendar estimate expires.
+
+## 14. v0.1.0 release checklist
+
+- [ ] Five crates exist and are versioned `0.1.0`.
+- [ ] Rust 2024 toolchain and WASM target are pinned/documented.
+- [ ] Props contract is implemented and demonstrated using ordinary Rust structs.
+- [ ] Component invocation through Rust expressions is implemented.
+- [ ] Parser supports exactly the documented grammar.
+- [ ] Unsupported constructs fail with source-located diagnostics.
+- [ ] Client output uses real DOM and no Virtual DOM.
+- [ ] Dynamic text and attributes update through fine-grained effects.
+- [ ] Event listeners have deterministic cleanup.
+- [ ] List/conditional dynamic-range behavior matches this contract.
+- [ ] SSR escaping and explicit state registration are implemented.
+- [ ] Hydration marker protocol is shared by both backends.
+- [ ] Axum SSR/hydration example works.
+- [ ] README and examples contain no unsupported syntax claims.
+- [ ] Tests, clippy, and formatting gates pass.
+- [ ] Apache-2.0 `LICENSE` is present and correct.
+- [ ] Release notes document limitations.
+
+## 15. Decisions that must not be silently changed
+
+The following are architecture-level decisions for v0.1.0:
+
+1. `.rsx` is transpiled to `.rs`; Rust remains the type system and final compiler.
+2. Props are normal Rust values and are supported in v0.1.0.
+3. JSX-like custom component tags are supported in v0.1.0 and compile to ordinary Rust function calls plus typed props struct literals.
+4. The browser renderer manipulates the real DOM and has no Virtual DOM.
+5. Component functions do not rerun on reactive updates.
+6. Client and SSR backends share deterministic slot ordering and marker semantics.
+7. Hydration reuses server-rendered DOM.
+8. Unsupported syntax is rejected, never silently approximated.
+
+Any change to these decisions requires an explicit versioned contract update and corresponding questionnaire/README changes.
