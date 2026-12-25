@@ -1,0 +1,72 @@
+# Compiler Specification
+
+## 1. Responsibility
+
+`solarix-compiler` recognizes the constrained markup grammar embedded in Rust expression positions and emits ordinary Rust. It is not a full Rust parser or type checker. Rust expressions should be preserved verbatim; `rustc` validates their syntax, types, visibility, and ownership.
+
+## 2. Parsing model
+
+Use three scanner modes:
+
+1. **Rust mode:** preserve ordinary Rust source while tracking lexical state and delimiter nesting.
+2. **Markup mode:** parse tag names, attributes, children, closing tags, and self-closing syntax.
+3. **Rust-expression mode:** after `{`, scan to its matching `}` and preserve the exact source slice.
+
+The compiler MUST NOT interpret every `<` as markup.
+
+## 3. Rust/markup boundary
+
+Markup is entered only at a documented expression-start position. For v0.1.0, use a conservative whitelist of expression positions rather than attempting to support every possible Rust grammar location.
+
+A `<` begins markup only if:
+- the scanner is in an allowed expression-start position;
+- the following tokens match a valid Solarix tag start;
+- the complete opening element can be structurally parsed;
+- the context is not a Rust comparison, generic argument, turbofish, or continuation of another expression.
+
+Examples such as `a < b`, `Vec::<T>::new()`, generic bounds, and `foo::<A, B>()` remain Rust. If the parser cannot disambiguate safely, it MUST issue an ambiguity diagnostic instead of guessing. Parentheses may be recommended to clarify expression boundaries.
+
+## 4. Rust-aware balanced scanner
+
+The scanner MUST handle nested `{}`, `()`, `[]`; normal/raw/byte strings; escaped quotes; char and byte-char literals; lifetimes; line comments; nested block comments; closures; macro token groups; `if/else`; `match`; and generic syntax containing `>`.
+
+Delimiters inside strings/comments are inert. Preserve byte offsets and source spans. Regex-only brace matching is prohibited.
+
+## 5. Grammar
+
+```text
+Markup          := Element
+Element         := NativeElement | ComponentElement
+NativeElement   := "<" HtmlName Attributes "/>"
+                 | "<" HtmlName Attributes ">" Children "</" HtmlName ">"
+ComponentElement:= "<" ComponentPath Props "/>"
+                 | "<" ComponentPath Props ">" Children "</" ComponentPath ">"
+Children        := (Text | RustSlot | Element)*
+RustSlot        := "{" RustExpression "}"
+Attribute       := Name | Name "=" StringLiteral
+                 | Name "=" "{" RustExpression "}"
+```
+
+Native tags are lowercase HTML names. Custom components start uppercase; qualified paths such as `ui::Button` are supported. Opening and closing names must match. Void elements cannot have children. Spread syntax is unsupported.
+
+Native attributes and custom props have separate validation paths. Duplicate attributes/props are errors. Event attributes apply only to native elements; event-looking component attributes are ordinary Rust props.
+
+## 6. AST and source locations
+
+Build a small source-located AST with element, component, text, and expression nodes. Every node/attribute has a span. Expression nodes retain their exact original source slice and byte range. The AST does not infer Rust expression types.
+
+## 7. Code generation
+
+- Slot IDs are sequential, deterministic, and assigned in depth-first source order per component template.
+- Client and SSR use the same traversal and slot-ID algorithm.
+- Generated code uses fully qualified Solarix paths, not injected wildcard imports.
+- Custom tags generate ordinary Rust function calls plus typed props struct literals; this is generated output, not public syntax.
+- Identical source/options/compiler version produce deterministic output.
+
+Diagnostics include file, line, column, span, error code, and actionable message. Diagnose malformed/mismatched tags, duplicate attributes, invalid props, unsupported spreads, void-element children, unterminated slots, ambiguous `<`, and unsupported expression result categories.
+
+## 8. Required tests
+
+Comparison vs markup; generics/turbofish; nested closures; raw strings with hashes; char vs lifetime; nested comments; macros; `if`/`match`; qualified components; mismatched tags; void elements; duplicate props; deterministic client/SSR IDs; compile-pass and compile-fail fixtures.
+
+Full Rust parsing, macro expansion, arbitrary markup positions, fragments, spreads, and automatic ambiguity recovery are deferred.

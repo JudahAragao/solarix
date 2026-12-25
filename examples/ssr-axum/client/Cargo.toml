@@ -1,0 +1,22 @@
+[package]
+name = "solarix-example-client"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+solarix-example-ui = { path = "../ui" }
+solarix-dom = { path = "../../../crates/solarix-dom" }
+wasm-bindgen = "0.2"
+
+[build-dependencies]
+solarix-example-server = { path = "../server" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Document", "Element", "Event", "EventInit", "EventTarget", "Node", "Window"] }

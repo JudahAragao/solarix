@@ -12,4 +12,7 @@ default-members = ["crates/solarix"]
 [profile.release]
 opt-level = "z"
 lto = true
-panic = "abort"
+# Native Solarix uses unwinding so owner scopes and RAII guards can run cleanup.
+# wasm32-unknown-unknown still treats an arbitrary Rust panic as a fatal trap;
+# recoverable client construction/hydration failures therefore use Result.
+panic = "unwind"

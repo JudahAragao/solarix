@@ -1,8 +1,9 @@
 [package]
 name = "solarix-ssr"
 description = "Solarix SSR generator: HTML strings with hydration markers."
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 
 [lib]
 path = "src/lib.rs"

@@ -1,8 +1,9 @@
 [package]
 name = "solarix-compiler"
 description = "Solarix transpiler: compiles .rsx into .rs (client web-sys and server HTML backends)."
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 
 [lib]
 path = "src/lib.rs"
@@ -10,6 +11,3 @@ path = "src/lib.rs"
 [[bin]]
 name = "solarix-c"
 path = "src/main.rs"
-
-[dependencies]
-clap = { version = "4", features = ["derive"] }
