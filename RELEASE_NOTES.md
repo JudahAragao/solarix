@@ -1,0 +1,32 @@
+# Solarix v0.1.0
+
+## Implemented
+
+- `.rsx` to `.rs` compilation for the documented client and SSR subset.
+- Fine-grained signals, effects, memos, batching, disposal and owner scopes.
+- Real DOM templates, direct listeners, typed control properties and stable ranges.
+- Native SSR escaping, versioned state envelopes and deterministic hydration markers.
+- Strict hydration of roots, components, children and non-keyed dynamic ranges.
+- Executable counter, todo-list, form and Axum SSR/hydration examples.
+- Native, WASM, browser and CI validation gates.
+
+## Deliberate v0.1.0 limitations
+
+- No Virtual DOM, fragments, multiple component roots or keyed reconciliation.
+- Lists replace their complete range; item identity is not preserved.
+- State serialization is explicit through `StateCollector`.
+- Hydration is strict and does not silently remount or repair mismatched trees.
+- DOM property support is limited to the documented typed mapping; unsupported
+  properties return an explicit error.
+- Streaming SSR, Suspense, routing, global state, workers and `Send`/`Sync`
+  guarantees are outside this contract.
+- Native release uses `panic = "unwind"` so RAII cleanup is testable. The
+  `wasm32-unknown-unknown` browser target cannot recover arbitrary Rust panics;
+  recoverable DOM/range/hydration construction failures therefore return
+  `Result`/`JsValue` and are tested as error paths.
+
+## Validation
+
+The release gate consists of formatting, native tests, native and WASM checks,
+Clippy, generated example compilation, and headless Chrome tests. A release
+must also run `.github/workflows/ci.yml` successfully on the remote CI service.

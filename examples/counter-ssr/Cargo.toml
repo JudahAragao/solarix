@@ -1,0 +1,13 @@
+[package]
+name = "solarix-example-counter-ssr"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+solarix-ssr = { path = "../../crates/solarix-ssr" }
+
+[build-dependencies]
+solarix-compiler = { path = "../../crates/solarix-compiler" }
+
+[workspace]

@@ -1,8 +1,9 @@
 [package]
 name = "solarix"
 description = "Solarix meta-crate: re-exports solarix-reactivity, solarix-dom and solarix-ssr."
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 
 [lib]
 path = "src/lib.rs"

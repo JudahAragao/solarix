@@ -1,0 +1,41 @@
+name: Solarix CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.101.0
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Native tests
+        run: cargo test --workspace --all-targets
+      - name: Native clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: WASM check
+        run: cargo check --workspace --target wasm32-unknown-unknown
+      - name: WASM clippy
+        run: cargo clippy --workspace --all-targets --target wasm32-unknown-unknown -- -D warnings
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+      - name: Browser runtime tests
+        run: wasm-pack test --headless --chrome crates/solarix-dom
+      - name: Browser generated examples
+        run: |
+          wasm-pack test --headless --chrome examples/counter-client
+          wasm-pack test --headless --chrome examples/todo-client
+          wasm-pack test --headless --chrome examples/form-client
+          wasm-pack test --headless --chrome examples/ssr-axum/client
+      - name: Native example tests
+        run: |
+          cargo test --manifest-path examples/counter-ssr/Cargo.toml
+          cargo test --manifest-path examples/ssr-axum/Cargo.toml --workspace

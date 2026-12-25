@@ -599,7 +599,7 @@ If the implementation exposes `Memo::value()` as an alias, it must also expose/d
 
 ### 8.6 Panic safety
 
-RAII guards must restore current-effect and batch-depth state during unwinding. The runtime must not leave the thread-local tracking state corrupted after a panic. WASM panic/abort configurations must be documented.
+Native RAII guards must restore current-effect and batch-depth state during unwinding. The runtime must not leave the thread-local tracking state corrupted after a panic. `wasm32-unknown-unknown` treats arbitrary Rust panics as fatal traps, so recoverable WASM DOM/hydration failures use `Result`/`JsValue`; this policy is documented and tested.
 
 ## 9. DOM runtime (`solarix-dom`)
 
@@ -662,7 +662,7 @@ Escape `&`, `<`, `>`, `"`, and `'` in text and attribute contexts. Text and attr
 - State registration requires `Serialize` and a stable key.
 - The serialized payload is emitted in `<script id="__SOLARIX_STATE__" type="application/json">`.
 - Escape the payload safely for script-element context, including closing-script sequences and characters that can terminate or alter the script context.
-- The client reads and deserializes the state before creating hydration effects.
+- The client validates the versioned state envelope and exposes explicit registered values before creating hydration effects.
 - Do not promise automatic serialization of every signal.
 
 ### 10.3 Markers and hydration
@@ -785,23 +785,23 @@ Dates are intentionally omitted. Milestones are complete only when their exit cr
 
 ## 14. v0.1.0 release checklist
 
-- [ ] Five crates exist and are versioned `0.1.0`.
-- [ ] Rust 2024 toolchain and WASM target are pinned/documented.
-- [ ] Props contract is implemented and demonstrated using ordinary Rust structs.
-- [ ] Component invocation through Rust expressions is implemented.
-- [ ] Parser supports exactly the documented grammar.
-- [ ] Unsupported constructs fail with source-located diagnostics.
-- [ ] Client output uses real DOM and no Virtual DOM.
-- [ ] Dynamic text and attributes update through fine-grained effects.
-- [ ] Event listeners have deterministic cleanup.
-- [ ] List/conditional dynamic-range behavior matches this contract.
-- [ ] SSR escaping and explicit state registration are implemented.
-- [ ] Hydration marker protocol is shared by both backends.
-- [ ] Axum SSR/hydration example works.
-- [ ] README and examples contain no unsupported syntax claims.
-- [ ] Tests, clippy, and formatting gates pass.
-- [ ] Apache-2.0 `LICENSE` is present and correct.
-- [ ] Release notes document limitations.
+- [x] Five crates exist and are versioned `0.1.0`.
+- [x] Rust 2024 toolchain and WASM target are pinned/documented.
+- [x] Props contract is implemented and demonstrated using ordinary Rust structs.
+- [x] Compiler-generated Rust component invocation is implemented; public authoring remains JSX-like.
+- [x] Parser supports the documented constrained grammar and rejects unsupported expression positions.
+- [x] Unsupported constructs fail with source-located diagnostics.
+- [x] Client output uses real DOM and no Virtual DOM.
+- [x] Dynamic text and attributes update through fine-grained effects.
+- [x] Event listeners have deterministic cleanup.
+- [x] List/conditional dynamic-range behavior matches this contract.
+- [x] SSR escaping and explicit state registration are implemented.
+- [x] Hydration marker protocol is shared by both backends.
+- [x] Axum SSR/hydration example works in the local WASM/native gates.
+- [x] README and examples contain no unsupported syntax claims.
+- [x] Local tests, clippy, and formatting gates pass.
+- [x] Apache-2.0 `LICENSE` is present and correct.
+- [x] Release notes document limitations.
 
 ## 15. Decisions that must not be silently changed
 

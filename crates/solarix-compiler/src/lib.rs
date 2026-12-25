@@ -1,13 +1,1068 @@
-//! Solarix transpiler: compiles `.rsx` into `.rs`.
+//! Solarix compiler: transpiles `.rsx` (Rust + JSX-like markup) into Rust.
 //!
-//! Empty skeleton (milestone M2). Should contain:
-//!   - `.rsx` markup parser (static + expressions inside `{}`)
-//!   - static/dynamic separation and `<template>` emission
-//!   - node path calculation (`first_child` / `next_sibling`)
-//!   - client codegen (web-sys) and server codegen (HTML strings)
+//! The compiler is a constrained transpiler, not a Rust parser. Rust source
+//! outside markup is preserved verbatim; markup expressions are replaced by
+//! generated Rust for the selected target ([`Target::Client`] or
+//! [`Target::Ssr`]). Rust types, visibility, lifetimes, and ownership remain
+//! the responsibility of `rustc`.
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn placeholder_compiles() {}
+mod lex;
+mod parser;
+
+use std::fmt;
+
+use lex::{
+    block_comment_end, escape_attr, escape_text, event_name, is_boolean_attribute,
+    line_comment_end, literal_end, rust_string_literal,
+};
+use parser::{AttrValue, Component, Element, Node, Parser, Span};
+
+/// Compilation target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// Browser DOM output (`wasm32`).
+    Client,
+    /// Native HTML string output.
+    Ssr,
+}
+
+impl fmt::Display for Target {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Client => f.write_str("client"),
+            Self::Ssr => f.write_str("ssr"),
+        }
+    }
+}
+
+impl std::str::FromStr for Target {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "client" => Ok(Self::Client),
+            "ssr" => Ok(Self::Ssr),
+            other => Err(format!(
+                "unknown target `{other}`; expected `client` or `ssr`"
+            )),
+        }
+    }
+}
+
+/// Actionable compiler diagnostic with file, line, column, span, and code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub file: String,
+    pub line: usize,
+    pub column: usize,
+    pub offset: usize,
+    pub len: usize,
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl Diagnostic {
+    pub(crate) fn at(
+        file: &str,
+        source: &str,
+        span: Span,
+        code: &'static str,
+        message: impl Into<String>,
+    ) -> Self {
+        let offset = span.start.min(source.len());
+        let end = span.end.min(source.len()).max(offset);
+        let mut line = 1usize;
+        let mut line_start = 0usize;
+        for (index, ch) in source.char_indices() {
+            if index >= offset {
+                break;
+            }
+            if ch == '\n' {
+                line += 1;
+                line_start = index + 1;
+            }
+        }
+        let column = source[line_start..offset].chars().count() + 1;
+        Self {
+            file: file.to_owned(),
+            line,
+            column,
+            offset,
+            len: end - offset,
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}:{}:{}: error[{}]: {}",
+            self.file, self.line, self.column, self.code, self.message
+        )
+    }
+}
+
+impl std::error::Error for Diagnostic {}
+
+#[derive(Default)]
+pub(crate) struct DiagnosticSink {
+    items: Vec<Diagnostic>,
+}
+
+impl DiagnosticSink {
+    fn push(&mut self, diagnostic: Diagnostic) {
+        self.items.push(diagnostic);
+    }
+}
+
+/// Compiles `.rsx` source into ordinary Rust source for `target`.
+///
+/// On failure the generated output is discarded and every diagnostic is
+/// returned. Successful output is deterministic for the same source, file
+/// name, and target.
+pub fn compile(source: &str, file: &str, target: Target) -> Result<String, Vec<Diagnostic>> {
+    let mut compiler = Compiler {
+        source,
+        file,
+        target,
+        diagnostics: DiagnosticSink::default(),
+        failed: false,
+    };
+    let output = compiler.rewrite_range(0, source.len(), false).0;
+    if compiler.diagnostics.items.is_empty() && !compiler.failed {
+        Ok(output)
+    } else {
+        Err(compiler.diagnostics.items)
+    }
+}
+
+struct Compiler<'a> {
+    source: &'a str,
+    file: &'a str,
+    target: Target,
+    diagnostics: DiagnosticSink,
+    failed: bool,
+}
+
+#[derive(Default)]
+struct ClientBuilder {
+    html: String,
+    resolutions: Vec<String>,
+    actions: Vec<String>,
+    next_slot: usize,
+    next_element: usize,
+}
+
+#[derive(Default)]
+struct SsrBuilder {
+    statements: Vec<String>,
+    next_slot: usize,
+    next_temp: usize,
+}
+
+enum SlotKind {
+    Text,
+    Range,
+    Children,
+}
+
+impl Compiler<'_> {
+    fn error(&mut self, span: Span, code: &'static str, message: impl Into<String>) {
+        self.diagnostics
+            .push(Diagnostic::at(self.file, self.source, span, code, message));
+    }
+
+    /// Rewrites a Rust source range, replacing markup at allowed
+    /// expression-start positions. Returns the output and the number of
+    /// top-level markup elements replaced.
+    fn rewrite_range(
+        &mut self,
+        start: usize,
+        end: usize,
+        initial_expect_expr: bool,
+    ) -> (String, usize) {
+        let source = self.source;
+        let bytes = source.as_bytes();
+        let end = end.min(bytes.len());
+        let mut out = String::new();
+        let mut i = start;
+        let mut expect_expr = initial_expect_expr;
+        let mut markup_count = 0usize;
+
+        while i < end {
+            if self.failed {
+                break;
+            }
+            let byte = bytes[i];
+            if byte.is_ascii_whitespace() {
+                out.push(byte as char);
+                i += 1;
+                continue;
+            }
+            if byte == b'/' && i + 1 < end && bytes[i + 1] == b'/' {
+                let comment_end = line_comment_end(source, i).min(end);
+                out.push_str(&source[i..comment_end]);
+                i = comment_end;
+                continue;
+            }
+            if byte == b'/' && i + 1 < end && bytes[i + 1] == b'*' {
+                match block_comment_end(source, i) {
+                    Some(comment_end) => {
+                        let comment_end = comment_end.min(end);
+                        out.push_str(&source[i..comment_end]);
+                        i = comment_end;
+                        continue;
+                    }
+                    None => {
+                        self.error(
+                            Span {
+                                start: i,
+                                end: end.min(i + 2),
+                            },
+                            "E-UNTERMINATED_COMMENT",
+                            "unterminated block comment",
+                        );
+                        self.failed = true;
+                        break;
+                    }
+                }
+            }
+            if let Some(literal_end) = literal_end(source, i) {
+                let literal_end = literal_end.min(end);
+                out.push_str(&source[i..literal_end]);
+                i = literal_end;
+                expect_expr = false;
+                continue;
+            }
+
+            let ch = source[i..].chars().next().unwrap();
+            if ch.is_alphabetic() || ch == '_' {
+                let ident_start = i;
+                i += ch.len_utf8();
+                while i < end {
+                    let next = source[i..].chars().next().unwrap();
+                    if next.is_alphanumeric() || next == '_' {
+                        i += next.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+                let ident = &source[ident_start..i];
+                out.push_str(ident);
+                expect_expr = matches!(ident, "return" | "else" | "if");
+                continue;
+            }
+            if ch.is_ascii_digit() {
+                let number_start = i;
+                i += ch.len_utf8();
+                while i < end {
+                    let next = source[i..].chars().next().unwrap();
+                    if next.is_ascii_alphanumeric() || next == '_' {
+                        i += next.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+                out.push_str(&source[number_start..i]);
+                expect_expr = false;
+                continue;
+            }
+
+            if byte == b'<' && expect_expr {
+                let next = source[i + 1..end].chars().next();
+                match next {
+                    Some(c) if c.is_ascii_alphabetic() => {
+                        if looks_like_qualified_path(source, i, end) {
+                            out.push('<');
+                            i += 1;
+                            expect_expr = false;
+                            continue;
+                        }
+                        if looks_like_ambiguous_angle(source, i, end) {
+                            self.error(
+                                Span {
+                                    start: i,
+                                    end: (i + 1).min(end),
+                                },
+                                "E-AMBIGUOUS",
+                                "`<` is ambiguous here between Solarix markup and a Rust expression; add parentheses or complete the element",
+                            );
+                            self.failed = true;
+                            break;
+                        }
+                        let parsed =
+                            Parser::new(source, self.file, &mut self.diagnostics).parse_element(i);
+                        match parsed {
+                            Ok(node) => {
+                                markup_count += 1;
+                                let generated = self.emit_markup(&node);
+                                if self.failed {
+                                    break;
+                                }
+                                out.push_str(&generated);
+                                i = node.span().end;
+                                expect_expr = false;
+                                let next_pos = self.skip_trivia(i, end);
+                                if next_pos < end
+                                    && bytes[next_pos] == b'<'
+                                    && source[next_pos + 1..end]
+                                        .chars()
+                                        .next()
+                                        .is_some_and(|c| c.is_ascii_alphabetic())
+                                {
+                                    self.error(
+                                        Span { start: next_pos, end: next_pos + 1 },
+                                        "E-MULTIPLE_ROOTS",
+                                        "multiple root elements are not supported; wrap them in one root element",
+                                    );
+                                    self.failed = true;
+                                    break;
+                                }
+                            }
+                            Err(()) => {
+                                self.failed = true;
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                    Some('>') => {
+                        self.error(
+                            Span { start: i, end: (i + 2).min(end) },
+                            "E-FRAGMENT",
+                            "fragments (`<>...</>`) are not supported in v0.1.0; use one root element",
+                        );
+                        self.failed = true;
+                        break;
+                    }
+                    Some('/') => {
+                        self.error(
+                            Span {
+                                start: i,
+                                end: (i + 2).min(end),
+                            },
+                            "E-UNEXPECTED_CLOSE",
+                            "unexpected closing tag without an opening element",
+                        );
+                        self.failed = true;
+                        break;
+                    }
+                    _ => {
+                        out.push('<');
+                        i += 1;
+                        expect_expr = false;
+                        continue;
+                    }
+                }
+            }
+
+            match byte {
+                b'{' | b'(' | b'[' => {
+                    out.push(byte as char);
+                    i += 1;
+                    expect_expr = true;
+                }
+                b'}' | b')' | b']' => {
+                    out.push(byte as char);
+                    i += 1;
+                    expect_expr = false;
+                }
+                b';' | b',' => {
+                    out.push(byte as char);
+                    i += 1;
+                    expect_expr = true;
+                }
+                b'=' => {
+                    if i + 1 < end && bytes[i + 1] == b'>' {
+                        out.push_str("=>");
+                        i += 2;
+                        expect_expr = true;
+                    } else if i + 1 < end && bytes[i + 1] == b'=' {
+                        out.push_str("==");
+                        i += 2;
+                        expect_expr = false;
+                    } else {
+                        let prev = i.checked_sub(1).map(|p| bytes[p]);
+                        let compound = prev.is_some_and(|p| {
+                            matches!(
+                                p,
+                                b'=' | b'!'
+                                    | b'<'
+                                    | b'>'
+                                    | b'+'
+                                    | b'-'
+                                    | b'*'
+                                    | b'/'
+                                    | b'%'
+                                    | b'&'
+                                    | b'|'
+                                    | b'^'
+                            )
+                        });
+                        out.push('=');
+                        i += 1;
+                        expect_expr = !compound;
+                    }
+                }
+                b'|' => {
+                    if i + 1 < end && bytes[i + 1] == b'|' {
+                        out.push_str("||");
+                        i += 2;
+                        expect_expr = false;
+                    } else {
+                        out.push('|');
+                        i += 1;
+                        expect_expr = true;
+                    }
+                }
+                b'-' => {
+                    if i + 1 < end && bytes[i + 1] == b'>' {
+                        out.push_str("->");
+                        i += 2;
+                    } else {
+                        out.push('-');
+                        i += 1;
+                    }
+                    expect_expr = false;
+                }
+                _ => {
+                    out.push(ch);
+                    i += ch.len_utf8();
+                    expect_expr = false;
+                }
+            }
+        }
+        (out, markup_count)
+    }
+
+    fn skip_trivia(&self, mut i: usize, end: usize) -> usize {
+        let bytes = self.source.as_bytes();
+        loop {
+            while i < end && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i + 1 < end && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+                i = line_comment_end(self.source, i).min(end);
+                continue;
+            }
+            if i + 1 < end
+                && bytes[i] == b'/'
+                && bytes[i + 1] == b'*'
+                && let Some(comment_end) = block_comment_end(self.source, i)
+            {
+                i = comment_end.min(end);
+                continue;
+            }
+            return i;
+        }
+    }
+
+    /// Rewrites a `{...}` expression slot and returns the generated Rust and
+    /// whether any markup was found inside it.
+    fn rewrite_slot(&mut self, span: Span) -> Option<(String, usize)> {
+        let (code, markup_count) = self.rewrite_range(span.start, span.end, true);
+        if self.failed {
+            None
+        } else {
+            Some((code, markup_count))
+        }
+    }
+
+    fn emit_markup(&mut self, node: &Node) -> String {
+        match self.target {
+            Target::Client => self.client_fragment(std::slice::from_ref(node)),
+            Target::Ssr => self.ssr_fragment(std::slice::from_ref(node)),
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Client code generation
+    // -----------------------------------------------------------------
+
+    fn client_fragment(&mut self, nodes: &[Node]) -> String {
+        let mut builder = ClientBuilder::default();
+        self.client_emit_nodes(&mut builder, nodes, &[], 0);
+        if self.failed {
+            return String::new();
+        }
+        let mut code = String::new();
+        code.push_str("{\n");
+        code.push_str("    let __solarix_scope = ::solarix_dom::ensure_owner_scope();\n");
+        code.push_str("    let __solarix_scope_guard = __solarix_scope.install();\n");
+        code.push_str(&format!(
+            "    const __SOLARIX_TEMPLATE: &str = {};\n",
+            rust_string_literal(&builder.html)
+        ));
+        code.push_str(
+            "    let __solarix_root = ::solarix_dom::clone_template_or_throw(__SOLARIX_TEMPLATE);\n",
+        );
+        for resolution in &builder.resolutions {
+            push_indented(&mut code, resolution, 1);
+        }
+        for action in &builder.actions {
+            push_indented(&mut code, action, 1);
+        }
+        code.push_str("    drop(__solarix_scope_guard);\n");
+        code.push_str("    ::solarix_dom::attach_owner(__solarix_root, __solarix_scope)\n}");
+        code
+    }
+
+    fn client_emit_nodes(
+        &mut self,
+        builder: &mut ClientBuilder,
+        nodes: &[Node],
+        parent_path: &[usize],
+        mut child_index: usize,
+    ) {
+        for node in nodes {
+            if self.failed {
+                return;
+            }
+            match node {
+                Node::Text { text, .. } => {
+                    if !text.is_empty() {
+                        builder.html.push_str(&escape_text(text));
+                        child_index += 1;
+                    }
+                }
+                Node::Slot { expr_span, .. } => {
+                    let Some((rewritten, markup_count)) = self.rewrite_slot(*expr_span) else {
+                        return;
+                    };
+                    let trimmed = self.source[expr_span.start..expr_span.end].trim();
+                    let kind = if markup_count > 0 {
+                        SlotKind::Range
+                    } else if is_children_expr(trimmed) {
+                        SlotKind::Children
+                    } else {
+                        SlotKind::Text
+                    };
+                    let id = builder.next_slot;
+                    builder.next_slot += 1;
+                    match kind {
+                        SlotKind::Text => {
+                            let marker = format!("solarix:v1:t{id}");
+                            let end_marker = format!("solarix:v1:te{id}");
+                            builder.html.push_str(&format!("<!--{marker}-->"));
+                            builder.html.push('\u{200B}');
+                            builder.html.push_str(&format!("<!--{end_marker}-->"));
+                            child_index += 1;
+                            builder.resolutions.push(format!(
+                                "let __solarix_marker_{id} = ::solarix_dom::find_marker(&__solarix_root, \"{marker}\").unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));"
+                            ));
+                            builder.actions.push(format!(
+                                "let __solarix_text_{id} = ::solarix_dom::create_text_after(&__solarix_marker_{id}).unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));"
+                            ));
+                            builder.actions.push(format!(
+                            "::solarix_dom::effect({{\n    let __solarix_target = __solarix_text_{id}.clone();\n    move || {{\n        let __solarix_value = {rewritten};\n        __solarix_target\n            .set_text_content(&::std::format!(\"{{}}\", __solarix_value))\n            .unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));\n    }}\n}}).unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));"
+                            ));
+                        }
+                        SlotKind::Range | SlotKind::Children => {
+                            let start_marker = format!("solarix:v1:rs{id}");
+                            let end_marker = format!("solarix:v1:re{id}");
+                            builder
+                                .html
+                                .push_str(&format!("<!--{start_marker}--><!--{end_marker}-->"));
+                            child_index += 2;
+                            builder.resolutions.push(format!(
+                                "let __solarix_rs_{id} = ::solarix_dom::find_marker(&__solarix_root, \"{start_marker}\").unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));"
+                            ));
+                            builder.resolutions.push(format!(
+                                "let __solarix_re_{id} = ::solarix_dom::find_marker(&__solarix_root, \"{end_marker}\").unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));"
+                            ));
+                            if matches!(kind, SlotKind::Range) {
+                                builder.actions.push(format!(
+                                    "::solarix_dom::handle_result(::solarix_dom::range_effect(&__solarix_rs_{id}, &__solarix_re_{id}, move || {rewritten}));"
+                                ));
+                            } else {
+                                builder.actions.push(format!(
+                                    "::solarix_dom::handle_result(::solarix_dom::insert_children(&__solarix_rs_{id}, &__solarix_re_{id}, {rewritten}));"
+                                ));
+                            }
+                        }
+                    }
+                }
+                Node::Element(element) => {
+                    let node_index = child_index;
+                    child_index += 1;
+                    let mut path = parent_path.to_vec();
+                    path.push(node_index);
+                    self.client_emit_element(builder, element, &path);
+                }
+                Node::Component(component) => {
+                    let node_index = child_index;
+                    child_index += 2;
+                    let _ = node_index;
+                    self.client_emit_component(builder, component);
+                }
+            }
+        }
+    }
+
+    fn client_element_handle(
+        &mut self,
+        builder: &mut ClientBuilder,
+        handle: &mut Option<String>,
+        path: &[usize],
+    ) -> String {
+        if let Some(existing) = handle {
+            return existing.clone();
+        }
+        let var = format!("__solarix_el_{}", builder.next_element);
+        builder.next_element += 1;
+        builder.resolutions.push(format!(
+            "let {var} = ::solarix_dom::resolve_path(&__solarix_root, &{}).unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));",
+            path_literal(path)
+        ));
+        *handle = Some(var.clone());
+        var
+    }
+
+    fn client_emit_element(
+        &mut self,
+        builder: &mut ClientBuilder,
+        element: &Element,
+        path: &[usize],
+    ) {
+        builder.html.push('<');
+        builder.html.push_str(&element.name);
+        let mut handle: Option<String> = None;
+
+        for attr in &element.attrs {
+            if self.failed {
+                return;
+            }
+            if let Some(event) = event_name(&attr.name) {
+                let slot_id = builder.next_slot;
+                builder.next_slot += 1;
+                let _ = slot_id;
+                let AttrValue::Dynamic { expr_span, .. } = &attr.value else {
+                    continue;
+                };
+                let Some((rewritten, _)) = self.rewrite_slot(*expr_span) else {
+                    return;
+                };
+                let el = self.client_element_handle(builder, &mut handle, path);
+                builder.actions.push(format!(
+                    "::solarix_dom::listen(&{el}, \"{event}\", {rewritten}).unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));"
+                ));
+                continue;
+            }
+            match &attr.value {
+                AttrValue::Empty => {
+                    builder.html.push(' ');
+                    builder.html.push_str(&attr.name);
+                }
+                AttrValue::Static { value } => {
+                    builder.html.push(' ');
+                    builder.html.push_str(&attr.name);
+                    builder.html.push_str("=\"");
+                    builder.html.push_str(&escape_attr(value));
+                    builder.html.push('"');
+                }
+                AttrValue::Dynamic { expr_span, .. } => {
+                    let slot_id = builder.next_slot;
+                    builder.next_slot += 1;
+                    let Some((rewritten, _)) = self.rewrite_slot(*expr_span) else {
+                        return;
+                    };
+                    builder.html.push_str(&format!(
+                        " data-solarix-attr-{slot_id}=\"solarix:v1:attr:{}\"",
+                        attr.name
+                    ));
+                    let el = self.client_element_handle(builder, &mut handle, path);
+                    builder.actions.push(format!(
+                        "{el}.remove_attribute(\"data-solarix-attr-{slot_id}\").unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));"
+                    ));
+                    if let Some(property) = dom_boolean_property(&attr.name) {
+                        builder.actions.push(format!(
+                            "::solarix_dom::effect({{\n    let __solarix_element = {el}.clone();\n    move || {{\n        let __solarix_value: bool = {rewritten};\n        __solarix_element\n            .set_property_bool(\"{property}\", __solarix_value)\n            .unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));\n    }}\n}}).unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));"
+                        ));
+                    } else if let Some(property) = dom_integer_property(&attr.name) {
+                        builder.actions.push(format!(
+                            "::solarix_dom::effect({{\n    let __solarix_element = {el}.clone();\n    move || {{\n        let __solarix_value: i32 = {rewritten};\n        __solarix_element\n            .set_property_i32(\"{property}\", __solarix_value)\n            .unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));\n    }}\n}}).unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));"
+                        ));
+                    } else if is_boolean_attribute(&attr.name) {
+                        builder.actions.push(format!(
+                            "::solarix_dom::effect({{\n    let __solarix_element = {el}.clone();\n    move || {{\n        let __solarix_value: bool = {rewritten};\n        __solarix_element\n            .set_boolean_attribute(\"{}\", __solarix_value)\n            .unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));\n    }}\n}}).unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));",
+                            attr.name
+                        ));
+                    } else if dom_string_property(&attr.name) {
+                        builder.actions.push(format!(
+                            "::solarix_dom::effect({{\n    let __solarix_element = {el}.clone();\n    move || {{\n        let __solarix_value = {rewritten};\n        __solarix_element\n            .set_property_string(\"{}\", &::std::format!(\"{{}}\", __solarix_value))\n            .unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));\n    }}\n}}).unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));",
+                            attr.name
+                        ));
+                    } else {
+                        builder.actions.push(format!(
+                            "::solarix_dom::effect({{\n    let __solarix_element = {el}.clone();\n    move || {{\n        let __solarix_value = {rewritten};\n        __solarix_element\n            .set_attribute(\"{}\", &::std::format!(\"{{}}\", __solarix_value))\n            .unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));\n    }}\n}}).unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));",
+                            attr.name
+                        ));
+                    }
+                }
+            }
+        }
+
+        if element.void {
+            builder.html.push('>');
+            return;
+        }
+        if element.self_closing {
+            builder.html.push_str("></");
+            builder.html.push_str(&element.name);
+            builder.html.push('>');
+            return;
+        }
+        builder.html.push('>');
+        self.client_emit_nodes(builder, &element.children, path, 0);
+        builder.html.push_str("</");
+        builder.html.push_str(&element.name);
+        builder.html.push('>');
+    }
+
+    fn client_emit_component(&mut self, builder: &mut ClientBuilder, component: &Component) {
+        let id = builder.next_slot;
+        builder.next_slot += 1;
+        let start_marker = format!("solarix:v1:rs{id}");
+        let end_marker = format!("solarix:v1:re{id}");
+        builder
+            .html
+            .push_str(&format!("<!--{start_marker}--><!--{end_marker}-->"));
+        builder.resolutions.push(format!(
+            "let __solarix_rs_{id} = ::solarix_dom::find_marker(&__solarix_root, \"{start_marker}\").unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));"
+        ));
+        builder.resolutions.push(format!(
+            "let __solarix_re_{id} = ::solarix_dom::find_marker(&__solarix_root, \"{end_marker}\").unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));"
+        ));
+
+        let mut fields = Vec::new();
+        for attr in &component.attrs {
+            if self.failed {
+                return;
+            }
+            match &attr.value {
+                AttrValue::Empty => {}
+                AttrValue::Static { value } => {
+                    fields.push(format!("{}: {}", attr.name, rust_string_literal(value)));
+                }
+                AttrValue::Dynamic { expr_span, .. } => {
+                    let Some((rewritten, _)) = self.rewrite_slot(*expr_span) else {
+                        return;
+                    };
+                    fields.push(format!("{}: ({rewritten})", attr.name));
+                }
+            }
+        }
+        if !component.children.is_empty() {
+            let fragment = self.client_fragment(&component.children);
+            if self.failed {
+                return;
+            }
+            fields.push(format!(
+                "children: ::solarix_dom::Children::deferred(move || {fragment})"
+            ));
+        }
+        let fields = fields.join(", ");
+        builder.actions.push(format!(
+            "::solarix_dom::handle_result(::solarix_dom::component_range(&__solarix_rs_{id}, &__solarix_re_{id}, move || {{\n    let __solarix_scope = ::solarix_dom::child_scope().unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));\n    let __solarix_scope_guard = __solarix_scope.install();\n    let __solarix_component = {}({} {{ {fields} }});\n    drop(__solarix_scope_guard);\n    ::solarix_dom::attach_owner(__solarix_component, __solarix_scope)\n}}));",
+            component.path, component.props_type
+        ));
+    }
+
+    // -----------------------------------------------------------------
+    // SSR code generation
+    // -----------------------------------------------------------------
+
+    fn ssr_fragment(&mut self, nodes: &[Node]) -> String {
+        let mut builder = SsrBuilder::default();
+        self.ssr_emit_nodes(&mut builder, nodes);
+        if self.failed {
+            return String::new();
+        }
+        let mut code = String::new();
+        code.push_str("{\n");
+        code.push_str("    let mut __solarix_html = ::std::string::String::with_capacity(64);\n");
+        for statement in &builder.statements {
+            push_indented(&mut code, statement, 1);
+        }
+        code.push_str("    __solarix_html\n}");
+        code
+    }
+
+    fn ssr_push(&self, builder: &mut SsrBuilder, html: &str) {
+        builder.statements.push(format!(
+            "__solarix_html.push_str({});",
+            rust_string_literal(html)
+        ));
+    }
+
+    fn ssr_emit_nodes(&mut self, builder: &mut SsrBuilder, nodes: &[Node]) {
+        for node in nodes {
+            if self.failed {
+                return;
+            }
+            match node {
+                Node::Text { text, .. } => {
+                    if !text.is_empty() {
+                        self.ssr_push(builder, &escape_text(text));
+                    }
+                }
+                Node::Slot { expr_span, .. } => {
+                    let Some((rewritten, markup_count)) = self.rewrite_slot(*expr_span) else {
+                        return;
+                    };
+                    let trimmed = self.source[expr_span.start..expr_span.end].trim();
+                    let kind = if markup_count > 0 {
+                        SlotKind::Range
+                    } else if is_children_expr(trimmed) {
+                        SlotKind::Children
+                    } else {
+                        SlotKind::Text
+                    };
+                    let id = builder.next_slot;
+                    builder.next_slot += 1;
+                    match kind {
+                        SlotKind::Text => {
+                            self.ssr_push(builder, &format!("<!--solarix:v1:t{id}-->"));
+                            let temp = builder.next_temp;
+                            builder.next_temp += 1;
+                            builder.statements.push(format!(
+                                "let __solarix_value_{temp} = ::std::format!(\"{{}}\", {rewritten});"
+                            ));
+                            builder.statements.push(format!(
+                                "__solarix_html.push_str(&::solarix_ssr::escape_text(&__solarix_value_{temp}));"
+                            ));
+                            self.ssr_push(builder, &format!("<!--solarix:v1:te{id}-->"));
+                        }
+                        SlotKind::Range => {
+                            self.ssr_push(builder, &format!("<!--solarix:v1:rs{id}-->"));
+                            builder.statements.push(format!(
+                                "::solarix_ssr::push_trusted_html(&mut __solarix_html, ::solarix_ssr::TrustedHtml::from_trusted_string({rewritten}));"
+                            ));
+                            self.ssr_push(builder, &format!("<!--solarix:v1:re{id}-->"));
+                        }
+                        SlotKind::Children => {
+                            self.ssr_push(builder, &format!("<!--solarix:v1:rs{id}-->"));
+                            builder.statements.push(format!(
+                                "::solarix_ssr::push_trusted_html(&mut __solarix_html, ({rewritten}).into());"
+                            ));
+                            self.ssr_push(builder, &format!("<!--solarix:v1:re{id}-->"));
+                        }
+                    }
+                }
+                Node::Element(element) => self.ssr_emit_element(builder, element),
+                Node::Component(component) => self.ssr_emit_component(builder, component),
+            }
+        }
+    }
+
+    fn ssr_emit_element(&mut self, builder: &mut SsrBuilder, element: &Element) {
+        self.ssr_push(builder, &format!("<{}", element.name));
+        for attr in &element.attrs {
+            if self.failed {
+                return;
+            }
+            if let Some(event) = event_name(&attr.name) {
+                let _ = event;
+                let _slot_id = builder.next_slot;
+                builder.next_slot += 1;
+                // Event handlers are attached on the client; SSR omits them.
+                continue;
+            }
+            match &attr.value {
+                AttrValue::Empty => {
+                    self.ssr_push(builder, &format!(" {}", attr.name));
+                }
+                AttrValue::Static { value } => {
+                    self.ssr_push(
+                        builder,
+                        &format!(" {}=\"{}\"", attr.name, escape_attr(value)),
+                    );
+                }
+                AttrValue::Dynamic { expr_span, .. } => {
+                    let _slot_id = builder.next_slot;
+                    builder.next_slot += 1;
+                    let Some((rewritten, _)) = self.rewrite_slot(*expr_span) else {
+                        return;
+                    };
+                    let temp = builder.next_temp;
+                    builder.next_temp += 1;
+                    if is_boolean_attribute(&attr.name) {
+                        builder
+                            .statements
+                            .push(format!("let __solarix_value_{temp}: bool = {rewritten};"));
+                        builder.statements.push(format!(
+                            "if __solarix_value_{temp} {{\n    __solarix_html.push_str(\" {}\");\n}}",
+                            attr.name
+                        ));
+                    } else {
+                        builder.statements.push(format!(
+                            "let __solarix_value_{temp} = ::std::format!(\"{{}}\", {rewritten});"
+                        ));
+                        self.ssr_push(builder, &format!(" {}=\"", attr.name));
+                        builder.statements.push(format!(
+                            "__solarix_html.push_str(&::solarix_ssr::escape_attr(&__solarix_value_{temp}));"
+                        ));
+                        self.ssr_push(builder, "\"");
+                    }
+                }
+            }
+        }
+        if element.void {
+            self.ssr_push(builder, ">");
+            return;
+        }
+        self.ssr_push(builder, ">");
+        self.ssr_emit_nodes(builder, &element.children);
+        self.ssr_push(builder, &format!("</{}>", element.name));
+    }
+
+    fn ssr_emit_component(&mut self, builder: &mut SsrBuilder, component: &Component) {
+        let component_slot = builder.next_slot;
+        builder.next_slot += 1;
+        self.ssr_push(builder, &format!("<!--solarix:v1:rs{component_slot}-->"));
+        let mut fields = Vec::new();
+        for attr in &component.attrs {
+            if self.failed {
+                return;
+            }
+            match &attr.value {
+                AttrValue::Empty => {}
+                AttrValue::Static { value } => {
+                    fields.push(format!("{}: {}", attr.name, rust_string_literal(value)));
+                }
+                AttrValue::Dynamic { expr_span, .. } => {
+                    let Some((rewritten, _)) = self.rewrite_slot(*expr_span) else {
+                        return;
+                    };
+                    fields.push(format!("{}: ({rewritten})", attr.name));
+                }
+            }
+        }
+        if !component.children.is_empty() {
+            let fragment = self.ssr_fragment(&component.children);
+            if self.failed {
+                return;
+            }
+            fields.push(format!(
+                "children: ::solarix_ssr::Children::from_trusted_html({fragment})"
+            ));
+        }
+        let fields = fields.join(", ");
+        builder.statements.push(format!(
+            "::solarix_ssr::push_trusted_html(&mut __solarix_html, ::solarix_ssr::TrustedHtml::from_trusted_string({}({} {{ {fields} }})));",
+            component.path, component.props_type
+        ));
+        self.ssr_push(builder, &format!("<!--solarix:v1:re{component_slot}-->"));
+    }
+}
+
+fn push_indented(out: &mut String, text: &str, levels: usize) {
+    let pad = "    ".repeat(levels);
+    for line in text.lines() {
+        out.push_str(&pad);
+        out.push_str(line);
+        out.push('\n');
+    }
+}
+
+fn path_literal(path: &[usize]) -> String {
+    let joined = path
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("[{joined}]")
+}
+
+fn is_children_expr(trimmed: &str) -> bool {
+    let Some(prefix) = trimmed.strip_suffix(".children") else {
+        return false;
+    };
+    if prefix.is_empty() {
+        return false;
+    }
+    let mut first = true;
+    for ch in prefix.chars() {
+        if first {
+            if !(ch.is_alphabetic() || ch == '_') {
+                return false;
+            }
+            first = false;
+        } else if !(ch.is_alphanumeric() || ch == '_' || ch == '.') {
+            return false;
+        }
+    }
+    true
+}
+
+fn dom_string_property(name: &str) -> bool {
+    matches!(name, "value")
+}
+
+fn dom_boolean_property(name: &str) -> Option<&'static str> {
+    match name {
+        "checked" => Some("checked"),
+        "disabled" => Some("disabled"),
+        "selected" => Some("selected"),
+        "required" => Some("required"),
+        "multiple" => Some("multiple"),
+        "readOnly" | "readonly" => Some("readOnly"),
+        _ => None,
+    }
+}
+
+fn dom_integer_property(name: &str) -> Option<&'static str> {
+    match name {
+        "tabIndex" => Some("tabIndex"),
+        "maxLength" => Some("maxLength"),
+        "minLength" => Some("minLength"),
+        _ => None,
+    }
+}
+
+/// Conservative check for a Rust qualified path `<T as Trait>::item` at `start`.
+fn looks_like_qualified_path(source: &str, start: usize, end: usize) -> bool {
+    let bytes = source.as_bytes();
+    let end = end.min(bytes.len());
+    let mut i = start + 1;
+    if i >= end {
+        return false;
+    }
+    while i < end {
+        let ch = source[i..].chars().next().unwrap();
+        if ch.is_alphanumeric() || ch == '_' {
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    while i < end && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if i + 2 > end || &source[i..i + 2] != "as" {
+        return false;
+    }
+    let after = source[i + 2..end].chars().next();
+    after.is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+}
+
+fn looks_like_ambiguous_angle(source: &str, start: usize, end: usize) -> bool {
+    let end = end.min(source.len());
+    let Some(open_end_relative) = source[start..end].find('>') else {
+        return false;
+    };
+    let rest_start = start + open_end_relative + 1;
+    let rest = &source[rest_start..end];
+    let Some(next) = rest.trim_start().chars().next() else {
+        return false;
+    };
+    if !next.is_alphanumeric() && next != '_' {
+        return false;
+    }
+    let semicolon = rest.find(';');
+    let closing_tag = rest.find("</");
+    semicolon.is_some_and(|semi| closing_tag.is_none_or(|close| semi < close))
 }

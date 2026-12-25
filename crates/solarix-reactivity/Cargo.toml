@@ -1,8 +1,12 @@
 [package]
 name = "solarix-reactivity"
 description = "Fine-grained reactive system for Solarix: create_signal, create_effect, create_memo."
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 
 [lib]
 path = "src/lib.rs"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"

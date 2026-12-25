@@ -344,7 +344,12 @@ impl EffectHandle {
 
 ### 6.10 What about panics and re-entrancy?
 
-**Decision:** RAII guards restore tracking and batch state. Recursive/re-entrant execution must be prevented or diagnosed. Writes during flush must follow a documented deterministic policy and be tested.
+**Decision:** Native effect panics unwind and RAII guards restore tracking,
+running, batch and scheduler state; the panic is not swallowed. The browser
+`wasm32-unknown-unknown` target cannot recover arbitrary Rust panics, so
+recoverable DOM/hydration construction failures use `Result`/`JsValue` and are
+tested for cleanup. Recursive/re-entrant execution must be prevented or
+diagnosed. Writes during flush follow the deterministic scheduler policy.
 
 ---
 

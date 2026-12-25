@@ -1,20 +1,45 @@
 [package]
 name = "solarix-dom"
-description = "Real DOM primitives for Solarix (clone_template, navigation, events)."
-version = "0.0.1"
+description = "Real DOM primitives for Solarix (template cloning, node navigation, text/attribute mutation, events)."
+version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 
 [lib]
 path = "src/lib.rs"
 
-[dependencies]
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+solarix-reactivity = { path = "../solarix-reactivity" }
+js-sys = "0.3"
 wasm-bindgen = "0.2"
-web-sys = { version = "0.6", features = [
+web-sys = { version = "0.3", features = [
+    "AddEventListenerOptions",
+    "Attr",
     "Document",
+    "DocumentFragment",
     "Element",
-    "Node",
-    "Text",
-    "HtmlElement",
+    "Event",
+    "EventListenerOptions",
     "EventTarget",
+    "HtmlElement",
+    "HtmlButtonElement",
+    "HtmlFieldSetElement",
+    "HtmlInputElement",
+    "HtmlOptionElement",
+    "HtmlSelectElement",
+    "HtmlTemplateElement",
+    "HtmlTextAreaElement",
+    "Node",
+    "NamedNodeMap",
+    "Text",
     "Window",
+] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+js-sys = "0.3"
+wasm-bindgen-futures = "0.4"
+wasm-bindgen-test = "0.3"
+web-sys = { version = "0.3", features = [
+    "EventInit",
+    "HtmlInputElement",
 ] }
