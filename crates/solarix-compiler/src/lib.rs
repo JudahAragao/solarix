@@ -130,6 +130,7 @@ pub fn compile(source: &str, file: &str, target: Target) -> Result<String, Vec<D
         target,
         diagnostics: DiagnosticSink::default(),
         failed: false,
+        next_slot: 0,
     };
     let output = compiler.rewrite_range(0, source.len(), false).0;
     if compiler.diagnostics.items.is_empty() && !compiler.failed {
@@ -145,6 +146,10 @@ struct Compiler<'a> {
     target: Target,
     diagnostics: DiagnosticSink,
     failed: bool,
+    // One slot counter per compilation unit, threaded through every fragment
+    // builder so marker IDs are unique across nested fragments/components by
+    // construction (deterministic depth-first order).
+    next_slot: usize,
 }
 
 #[derive(Default)]
@@ -152,14 +157,12 @@ struct ClientBuilder {
     html: String,
     resolutions: Vec<String>,
     actions: Vec<String>,
-    next_slot: usize,
     next_element: usize,
 }
 
 #[derive(Default)]
 struct SsrBuilder {
     statements: Vec<String>,
-    next_slot: usize,
     next_temp: usize,
 }
 
@@ -552,8 +555,8 @@ impl Compiler<'_> {
                     } else {
                         SlotKind::Text
                     };
-                    let id = builder.next_slot;
-                    builder.next_slot += 1;
+                    let id = self.next_slot;
+                    self.next_slot += 1;
                     match kind {
                         SlotKind::Text => {
                             let marker = format!("solarix:v1:t{id}");
@@ -648,8 +651,8 @@ impl Compiler<'_> {
                 return;
             }
             if let Some(event) = event_name(&attr.name) {
-                let slot_id = builder.next_slot;
-                builder.next_slot += 1;
+                let slot_id = self.next_slot;
+                self.next_slot += 1;
                 let _ = slot_id;
                 let AttrValue::Dynamic { expr_span, .. } = &attr.value else {
                     continue;
@@ -676,8 +679,8 @@ impl Compiler<'_> {
                     builder.html.push('"');
                 }
                 AttrValue::Dynamic { expr_span, .. } => {
-                    let slot_id = builder.next_slot;
-                    builder.next_slot += 1;
+                    let slot_id = self.next_slot;
+                    self.next_slot += 1;
                     let Some((rewritten, _)) = self.rewrite_slot(*expr_span) else {
                         return;
                     };
@@ -735,8 +738,8 @@ impl Compiler<'_> {
     }
 
     fn client_emit_component(&mut self, builder: &mut ClientBuilder, component: &Component) {
-        let id = builder.next_slot;
-        builder.next_slot += 1;
+        let id = self.next_slot;
+        self.next_slot += 1;
         let start_marker = format!("solarix:v1:rs{id}");
         let end_marker = format!("solarix:v1:re{id}");
         builder
@@ -833,8 +836,8 @@ impl Compiler<'_> {
                     } else {
                         SlotKind::Text
                     };
-                    let id = builder.next_slot;
-                    builder.next_slot += 1;
+                    let id = self.next_slot;
+                    self.next_slot += 1;
                     match kind {
                         SlotKind::Text => {
                             self.ssr_push(builder, &format!("<!--solarix:v1:t{id}-->"));
@@ -878,8 +881,8 @@ impl Compiler<'_> {
             }
             if let Some(event) = event_name(&attr.name) {
                 let _ = event;
-                let _slot_id = builder.next_slot;
-                builder.next_slot += 1;
+                let _slot_id = self.next_slot;
+                self.next_slot += 1;
                 // Event handlers are attached on the client; SSR omits them.
                 continue;
             }
@@ -894,8 +897,8 @@ impl Compiler<'_> {
                     );
                 }
                 AttrValue::Dynamic { expr_span, .. } => {
-                    let _slot_id = builder.next_slot;
-                    builder.next_slot += 1;
+                    let _slot_id = self.next_slot;
+                    self.next_slot += 1;
                     let Some((rewritten, _)) = self.rewrite_slot(*expr_span) else {
                         return;
                     };
@@ -932,8 +935,8 @@ impl Compiler<'_> {
     }
 
     fn ssr_emit_component(&mut self, builder: &mut SsrBuilder, component: &Component) {
-        let component_slot = builder.next_slot;
-        builder.next_slot += 1;
+        let component_slot = self.next_slot;
+        self.next_slot += 1;
         self.ssr_push(builder, &format!("<!--solarix:v1:rs{component_slot}-->"));
         let mut fields = Vec::new();
         for attr in &component.attrs {

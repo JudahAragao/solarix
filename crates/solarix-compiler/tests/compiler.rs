@@ -103,13 +103,13 @@ pub fn Toolbar(props: ToolbarProps) -> DomNode {
     assert!(client.contains("::solarix_dom::child_scope()"));
     assert!(client.contains("::solarix_dom::component_range("));
     assert!(client.contains("<!--solarix:v1:rs0--><!--solarix:v1:re0-->"));
-    assert!(client.contains("<!--solarix:v1:t0-->"));
+    assert!(client.contains("<!--solarix:v1:t1-->"));
 
     let ssr = ssr(source);
     assert!(ssr.contains("__solarix_html.push_str(\"<!--solarix:v1:rs0-->\");"));
     assert!(ssr.contains("__solarix_html.push_str(\"<!--solarix:v1:re0-->\");"));
     assert!(ssr.contains("::solarix_ssr::push_trusted_html(&mut __solarix_html, ::solarix_ssr::TrustedHtml::from_trusted_string(Button(ButtonProps { label: \"Salvar\", disabled: (props.disabled), primary: (props.primary), children: ::solarix_ssr::Children::from_trusted_html("));
-    assert!(ssr.contains("<!--solarix:v1:t0-->"));
+    assert!(ssr.contains("<!--solarix:v1:t1-->"));
 }
 
 #[test]
@@ -137,12 +137,12 @@ pub fn TodoList(props: TodoListProps) -> DomNode {
 }
 "#;
     let list_client = client(list);
-    assert!(list_client.contains("<!--solarix:v1:rs0--><!--solarix:v1:re0-->"));
-    assert!(list_client.contains("::solarix_dom::range_effect(&__solarix_rs_0, &__solarix_re_0"));
+    assert!(list_client.contains("<!--solarix:v1:rs2--><!--solarix:v1:re2-->"));
+    assert!(list_client.contains("::solarix_dom::range_effect(&__solarix_rs_2, &__solarix_re_2"));
     assert!(list_client.contains("clone_template_or_throw(__SOLARIX_TEMPLATE)"));
     let list_ssr = ssr(list);
-    assert!(list_ssr.contains("<!--solarix:v1:rs0-->"));
-    assert!(list_ssr.contains("<!--solarix:v1:re0-->"));
+    assert!(list_ssr.contains("<!--solarix:v1:rs2-->"));
+    assert!(list_ssr.contains("<!--solarix:v1:re2-->"));
     assert!(list_ssr.contains("::solarix_ssr::push_trusted_html(&mut __solarix_html,"));
 
     let conditional = r#"
@@ -161,8 +161,8 @@ pub fn Alert(props: AlertProps) -> DomNode {
     let ssr = ssr(conditional);
     assert!(ssr.contains("::solarix_ssr::push_trusted_html(&mut __solarix_html,"));
     assert!(ssr.contains("if props.show"));
-    assert!(ssr.contains("<!--solarix:v1:rs0-->"));
-    assert!(ssr.contains("<!--solarix:v1:re0-->"));
+    assert!(ssr.contains("<!--solarix:v1:rs1-->"));
+    assert!(ssr.contains("<!--solarix:v1:re1-->"));
 }
 
 #[test]
@@ -603,4 +603,49 @@ pub fn View() -> DomNode {
         client.contains("resolve_path(&__solarix_root, &[0, 3])"),
         "expected static path [0, 3] for <b> after a text slot; generated:\n{client}"
     );
+}
+
+#[test]
+fn marker_ids_are_unique_across_fragments_in_one_unit() {
+    // Parent component has its own text slot and renders a child component
+    // that also has its own text slot. With one shared counter per
+    // compilation unit, every marker ID must be unique — no `t0`/`te0` in the
+    // parent fragment may collide with `t0`/`te0` in the child fragment.
+    let source = r#"
+pub fn Child() -> DomNode {
+    <p>{child_text}</p>
+}
+
+pub fn Parent() -> DomNode {
+    <div>{parent_text}<Child/></div>
+}
+"#;
+    let ssr = ssr(source);
+    // Collect every marker name emitted in the SSR output.
+    let mut seen: Vec<&str> = vec![];
+    for line in ssr.lines() {
+        for marker in [
+            "solarix:v1:t0",
+            "solarix:v1:te0",
+            "solarix:v1:t1",
+            "solarix:v1:te1",
+        ] {
+            if line.contains(marker) {
+                seen.push(marker);
+            }
+        }
+    }
+    // Each expected marker must appear exactly once.
+    for marker in [
+        "solarix:v1:t0",
+        "solarix:v1:te0",
+        "solarix:v1:t1",
+        "solarix:v1:te1",
+    ] {
+        let count = seen.iter().filter(|&&m| m == marker).count();
+        assert_eq!(
+            count, 1,
+            "marker {marker} must appear exactly once (unique by construction), found {count} times in:\n{ssr}"
+        );
+    }
 }
