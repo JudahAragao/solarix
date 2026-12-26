@@ -8,8 +8,9 @@ use solarix_dom::{
     OwnerScope, ScopeDisposed, add_event_listener, add_event_listener_with_options, attach_owner,
     child_scope, clone_template, clone_template_or_throw, commit_range_nodes, component_range,
     diagnose_hydration_template, find_marker, hydrate, hydrate_existing,
-    hydrate_existing_with_template, is_hydrated, listen, prepare_range_output, range_effect,
-    read_hydration_state, resolve_path, validate_hydration_state, validate_hydration_template,
+    hydrate_existing_with_template, hydration_full_walk_count, is_hydrated, listen,
+    prepare_range_output, range_effect, read_hydration_state, resolve_path,
+    validate_hydration_state, validate_hydration_template,
 };
 use solarix_reactivity::{create_effect, create_signal};
 use wasm_bindgen::JsCast;
@@ -1996,5 +1997,49 @@ async fn each_range_item_runs_in_its_own_child_scope() {
     );
 
     owner.dispose().expect("dispose owner");
+    remove_container(&container);
+}
+
+#[wasm_bindgen_test]
+async fn hydration_resolves_all_markers_via_single_index() {
+    // M2: markers must be resolved from a single preflight-built index
+    // (O(1) lookup), not by re-walking the DOM tree for every marker.
+    //
+    // hydration_full_walk_count() is compiled unconditionally so this
+    // integration test can observe zero full walks during hydration.
+    let container = fresh_container();
+    let fragment = clone_template(
+        "<div><!--solarix:v1:t0-->\\u{200B}<!--solarix:v1:te0--><!--solarix:v1:rs1--><!--solarix:v1:re1--><button>Go</button></div>",
+    )
+    .expect("clone");
+    let root = fragment.first_child().expect("root div");
+    container.append_child(&fragment).expect("mount");
+
+    // During hydration, find_marker is called by the generated code inside
+    // the render closure. All lookups must hit the preflight index (0 full
+    // walks), not traverse the DOM tree.
+    let before = hydration_full_walk_count();
+    hydrate_existing(&root, move || {
+        let adopted = clone_template_or_throw(
+            "<div><!--solarix:v1:t0-->\\u{200B}<!--solarix:v1:te0--><!--solarix:v1:rs1--><!--solarix:v1:re1--><button>Go</button></div>",
+        );
+        // find_marker is called by generated code during render; it must
+        // resolve every marker from the index.
+        find_marker(&adopted, "solarix:v1:t0").expect("t0 marker resolved");
+        find_marker(&adopted, "solarix:v1:te0").expect("te0 marker resolved");
+        find_marker(&adopted, "solarix:v1:rs1").expect("rs1 marker resolved");
+        find_marker(&adopted, "solarix:v1:re1").expect("re1 marker resolved");
+        adopted
+    })
+    .expect("hydration succeeds");
+
+    // Zero full-tree walks during the entire hydration (counter did not
+    // increase).
+    assert_eq!(
+        hydration_full_walk_count(),
+        before,
+        "hydration must resolve all markers from the preflight index, not full-tree walks"
+    );
+
     remove_container(&container);
 }

@@ -567,6 +567,18 @@ fn walk_nodes(root: &Node, visit: &mut impl FnMut(&Node) -> bool) -> bool {
 /// Resolves a versioned hydration comment in one preorder walk.
 pub fn find_marker(root: &DomNode, marker: &str) -> Result<DomNode, JsValue> {
     let mounted = Rc::clone(&root.mounted);
+    // Index-first lookup: during hydration the preflight walk already
+    // registered every marker, so this is O(1) and never traverses the tree.
+    if let Some(found) = HYDRATION_MARKER_INDEX.with(|index| {
+        index
+            .borrow()
+            .as_ref()
+            .and_then(|index| index.get(marker).cloned())
+    }) {
+        return Ok(DomNode::from_node_with_mounted(found, Rc::clone(&mounted)));
+    }
+    // Fallback: full-tree walk (only when no index is active, e.g. outside
+    // hydration). Count it so tests can assert zero full walks during hydration.
     let roots = if root.is_adopted() {
         hydration_current_nodes()
     } else {
@@ -613,6 +625,7 @@ pub fn find_marker(root: &DomNode, marker: &str) -> Result<DomNode, JsValue> {
             }
         }
     }
+    HYDRATION_FULL_WALKS.with(|c| *c.borrow_mut() += 1);
     Err(dom_error(format!("missing hydration marker `{marker}`")))
 }
 
@@ -874,6 +887,12 @@ thread_local! {
     static HYDRATION_CONSUMED: Cell<bool> = const { Cell::new(false) };
     static HYDRATION_TARGETS: RefCell<Vec<HydrationTarget>> = const { RefCell::new(Vec::new()) };
     static HYDRATION_FAILURE: RefCell<Option<JsValue>> = const { RefCell::new(None) };
+    static HYDRATION_MARKER_INDEX: RefCell<Option<std::collections::HashMap<String, Node>>> = const { RefCell::new(None) };
+    /// Number of full-tree marker walks performed. Incremented every time
+    /// `find_marker` falls back to traversing the DOM tree instead of
+    /// consulting the preflight-built index. Compiled unconditionally so
+    /// integration tests can observe it without `#[cfg(test)]`.
+    static HYDRATION_FULL_WALKS: RefCell<usize> = const { RefCell::new(0) };
 }
 
 fn record_hydration_failure(error: JsValue) {
@@ -886,6 +905,14 @@ fn record_hydration_failure(error: JsValue) {
 
 fn take_hydration_failure() -> Option<JsValue> {
     HYDRATION_FAILURE.with(|failure| failure.borrow_mut().take())
+}
+
+/// Number of full-tree marker walks performed. Incremented every time
+/// `find_marker` falls back to traversing the DOM tree instead of consulting
+/// the preflight-built index. Compiled unconditionally so integration tests
+/// can observe it without `#[cfg(test)]`.
+pub fn hydration_full_walk_count() -> usize {
+    HYDRATION_FULL_WALKS.with(|c| *c.borrow())
 }
 
 struct HydrationTarget {
@@ -1025,6 +1052,8 @@ where
     HYDRATION_CONSUMED.with(|consumed| consumed.set(false));
     HYDRATION_TARGETS.with(|targets| targets.borrow_mut().clear());
     HYDRATION_FAILURE.with(|failure| failure.borrow_mut().take());
+    HYDRATION_MARKER_INDEX
+        .with(|index| *index.borrow_mut() = Some(std::collections::HashMap::new()));
     let owner = OwnerScope::new();
     let owner_guard = owner.install();
     let result = catch_unwind(AssertUnwindSafe(render));
@@ -1049,6 +1078,7 @@ where
     HYDRATION_ROOT.with(|slot| slot.borrow_mut().take());
     HYDRATION_CONSUMED.with(|flag| flag.set(false));
     HYDRATION_TARGETS.with(|targets| targets.borrow_mut().clear());
+    HYDRATION_MARKER_INDEX.with(|index| *index.borrow_mut() = None);
     match result {
         Ok(_) if hydration_failure.is_some() => {
             let _ = owner.dispose();
@@ -1226,6 +1256,15 @@ fn compare_hydration_node(expected: &Node, actual: &Node) -> Result<(), JsValue>
         let expected_value = expected.node_value();
         if expected_value != actual.node_value() {
             return Err(dom_error("hydration marker value mismatch"));
+        }
+        // Register the marker in the preflight index so subsequent
+        // find_marker calls are O(1) instead of full-tree walks.
+        if let Some(value) = expected_value {
+            HYDRATION_MARKER_INDEX.with(|index| {
+                if let Some(index) = index.borrow_mut().as_mut() {
+                    index.insert(value.to_owned(), actual.clone());
+                }
+            });
         }
         return Ok(());
     }
