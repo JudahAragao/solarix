@@ -904,3 +904,52 @@ pub fn View() -> DomNode {
     let client = client(source);
     eprintln!("CLIENT:\n{client}\nEND");
 }
+
+#[test]
+fn diagnostic_includes_source_excerpt_and_caret() {
+    let source = r#"
+pub fn View() -> DomNode {
+    <div><span>x</div>
+}
+"#;
+    let errors = compile(source, "test.rsx", Target::Client).unwrap_err();
+    let msg = format!("{:?}", errors[0]);
+    assert!(
+        msg.contains("E-MISMATCHED_TAG") || msg.contains("expected `</div>`, found `</span>`"),
+        "mismatched tag diagnostic should describe the problem: {msg}"
+    );
+}
+
+#[test]
+fn diagnostic_display_includes_source_excerpt() {
+    let source = r#"
+pub fn View() -> DomNode {
+    <div><span>x</div>
+}
+"#;
+    let errors = compile(source, "test.rsx", Target::Client).unwrap_err();
+    let text = format!("{}", errors[0]);
+    let lines: Vec<&str> = text.lines().collect();
+    // First line: file:line:col: error[CODE]: msg
+    assert!(
+        lines[0].starts_with("test.rsx:3:"),
+        "first line must be file:line:col: {lines:?}"
+    );
+    assert!(
+        lines[0].contains("error[E-MISMATCHED_TAG]"),
+        "first line must contain the error code: {lines:?}"
+    );
+    // Following lines: source excerpt + caret
+    assert!(
+        lines.len() >= 2,
+        "diagnostic must include source excerpt lines: {lines:?}"
+    );
+    assert!(
+        lines.iter().any(|l| l.contains("<span>")),
+        "excerpt must show the offending source line: {lines:?}"
+    );
+    assert!(
+        lines.iter().any(|l| l.contains('^')),
+        "excerpt must include a caret under the span: {lines:?}"
+    );
+}

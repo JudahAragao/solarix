@@ -59,6 +59,9 @@ pub struct Diagnostic {
     pub len: usize,
     pub code: &'static str,
     pub message: String,
+    /// The source line on which the diagnostic occurred, used to render an
+    /// excerpt with a caret under the offending span.
+    pub source_line: Option<String>,
 }
 
 impl Diagnostic {
@@ -83,6 +86,15 @@ impl Diagnostic {
             }
         }
         let column = source[line_start..offset].chars().count() + 1;
+        // Extract the full source line containing the offset, for excerpt display.
+        let mut line_end = source.len();
+        for (index, ch) in source[line_start..].char_indices() {
+            if ch == '\n' {
+                line_end = line_start + index;
+                break;
+            }
+        }
+        let source_line = source[line_start..line_end].to_owned();
         Self {
             file: file.to_owned(),
             line,
@@ -91,17 +103,26 @@ impl Diagnostic {
             len: end - offset,
             code,
             message: message.into(),
+            source_line: Some(source_line),
         }
     }
 }
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
+        writeln!(
             f,
             "{}:{}:{}: error[{}]: {}",
             self.file, self.line, self.column, self.code, self.message
-        )
+        )?;
+        if let Some(line) = &self.source_line {
+            writeln!(f, "    {line}")?;
+            let caret_col = self.column.saturating_sub(1);
+            let caret_len = self.len.max(1);
+            let caret = " ".repeat(caret_col) + &"^".repeat(caret_len);
+            writeln!(f, "    {caret}")?;
+        }
+        Ok(())
     }
 }
 
