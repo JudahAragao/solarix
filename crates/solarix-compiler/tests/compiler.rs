@@ -695,3 +695,130 @@ pub fn View() -> DomNode {
     );
     assert_ne!(code, "E-UNTERMINATED_TAG");
 }
+
+#[test]
+fn empty_slot_is_diagnosed() {
+    let code = error_code(
+        r#"
+pub fn View() -> DomNode {
+    <div>{}</div>
+}
+"#,
+    );
+    assert_eq!(code, "E-UNSUPPORTED_EXPR");
+}
+
+#[test]
+fn assignment_slot_is_diagnosed() {
+    let code = error_code(
+        r#"
+pub fn View() -> DomNode {
+    <div>{x = 1}</div>
+}
+"#,
+    );
+    assert_eq!(code, "E-UNSUPPORTED_EXPR");
+}
+
+#[test]
+fn unit_block_slot_is_diagnosed() {
+    let code = error_code(
+        r#"
+pub fn View() -> DomNode {
+    <div>{let a = 1;}</div>
+}
+"#,
+    );
+    assert_eq!(code, "E-UNSUPPORTED_EXPR");
+}
+
+#[test]
+fn items_only_slot_is_diagnosed() {
+    let code = error_code(
+        r#"
+pub fn View() -> DomNode {
+    <div>{fn f() {}}</div>
+}
+"#,
+    );
+    assert_eq!(code, "E-UNSUPPORTED_EXPR");
+}
+
+#[test]
+fn block_slot_with_markup_is_allowed() {
+    // Markup inside a slot makes it a range slot, not an expression slot —
+    // must compile.
+    let source = r#"
+pub fn View() -> DomNode {
+    <div>{let a = 1; <b>{a}</b>}</div>
+}
+"#;
+    let client = client(source);
+    assert!(client.contains("<b>"));
+}
+
+#[test]
+fn comparison_slot_is_allowed() {
+    let source = r#"
+pub fn View(props: ViewProps) -> DomNode {
+    <div>{props.a == props.b}</div>
+}
+"#;
+    let client = client(source);
+    assert!(client.contains("props.a == props.b"));
+}
+
+#[test]
+fn final_expression_block_is_allowed() {
+    let source = r#"
+pub fn View(props: ViewProps) -> DomNode {
+    <div>{let a = 1; a}</div>
+}
+"#;
+    let client = client(source);
+    assert!(client.contains("let a = 1"));
+}
+
+#[test]
+fn match_and_if_else_slots_are_allowed() {
+    let source = r#"
+pub fn View(props: ViewProps) -> DomNode {
+    <div>{if props.show { <p>hi</p> } else { <p>bye</p> }}</div>
+}
+"#;
+    let client = client(source);
+    assert!(client.contains("hi"));
+    assert!(client.contains("bye"));
+}
+
+#[test]
+fn expression_categories_match_spec() {
+    // Spec-mirroring guard: exactly the four categories diagnose as
+    // E-UNSUPPORTED_EXPR, and the guard forms compile. If COMPILER_SPEC §7
+    // changes, this test must be updated in the same commit.
+    let cases: &[(&str, bool)] = &[
+        ("<div>{}</div>", true),              // cat 1: empty
+        ("<div>{x = 1}</div>", true),         // cat 2: assignment
+        ("<div>{let a = 1;}</div>", true),    // cat 3: unit block
+        ("<div>{fn f() {}}</div>", true),     // cat 4: items only
+        ("<div>{a == b}</div>", false),       // comparison is fine
+        ("<div>{let a = 1; a}</div>", false), // final expression is fine
+        ("<div>{<b>{x}</b>}</div>", false),   // markup makes it a range
+    ];
+    for (slot, should_error) in cases {
+        let source = format!("pub fn View() -> DomNode {{ {slot} }}",);
+        let result = compile(&source, "test.rsx", Target::Client);
+        let is_err = result.is_err();
+        assert_eq!(
+            is_err, *should_error,
+            "slot {slot:?} should_error={should_error} but got is_err={is_err}"
+        );
+        if *should_error {
+            assert_eq!(
+                result.unwrap_err()[0].code,
+                "E-UNSUPPORTED_EXPR",
+                "slot {slot:?} should be E-UNSUPPORTED_EXPR"
+            );
+        }
+    }
+}

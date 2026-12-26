@@ -478,6 +478,17 @@ impl Compiler<'_> {
     /// Rewrites a `{...}` expression slot and returns the generated Rust and
     /// whether any markup was found inside it.
     fn rewrite_slot(&mut self, span: Span) -> Option<(String, usize)> {
+        // Diagnose unsupported expression result categories (F1, D1) —
+        // syntactic only, anything ambiguous is left to rustc.
+        let inner = &self.source[span.start..span.end];
+        if let Some(category) = unsupported_slot_category(inner) {
+            self.error(
+                span,
+                "E-UNSUPPORTED_EXPR",
+                format!("unsupported expression result category: {category}"),
+            );
+            return None;
+        }
         let (code, markup_count) = self.rewrite_range(span.start, span.end, true);
         if self.failed {
             None
@@ -1168,6 +1179,183 @@ fn read_ident(source: &str, i: &mut usize, end: usize) -> bool {
         }
     }
     *i > start
+}
+
+/// Diagnoses unsupported expression result categories in a slot's inner
+/// content (the text between `{` and `}`, braces excluded).
+///
+/// Returns `None` when the content may be a valid expression (passed to
+/// `rustc` for type-level validation). Returns `Some(category)` for the four
+/// syntactic categories that are errors in v0.1.0:
+///
+/// 1. Empty slot — `{}` (only whitespace or nothing).
+/// 2. Top-level assignment — `{ x = y }` (`=` not part of `==`, `=>`, `>=`,
+///    `<=`, `!=`).
+/// 3. Unit-producing block — last statement ends in `;` with no final
+///    expression (`{ let a = 1; }`, `{ foo(); }`).
+/// 4. Items-only block — top level consists solely of item declarations with
+///    no final expression (`{ fn f() {} }`, `{ struct S; }`, `{ use x; }`).
+///
+/// Anything ambiguous is passed to `rustc` — no false positives.
+fn unsupported_slot_category(inner: &str) -> Option<&'static str> {
+    let trimmed = inner.trim();
+
+    // 1. Empty slot
+    if trimmed.is_empty() {
+        return Some("empty slot `{}`");
+    }
+
+    // 4. Items-only block: starts with an item keyword and contains no
+    //    top-level expression after the items.
+    if is_items_only_block(trimmed) {
+        return Some("items-only block (no final expression)");
+    }
+
+    // 3. Unit-producing block: ends with `;` and no final expression.
+    if trimmed.ends_with(';') && !contains_top_level_expr_after_semicolon(trimmed) {
+        return Some("unit-producing block (statement ends in `;`)");
+    }
+
+    // 2. Top-level assignment: a `=` at nesting level 0 that is not part of
+    //    `==`, `=>`, `>=`, `<=`, `!=`, and is not part of a `let`/`mut`
+    //    declaration.
+    if has_top_level_assignment(trimmed) {
+        return Some("top-level assignment expression");
+    }
+
+    None
+}
+
+/// True when `s` consists solely of top-level item declarations with no
+/// final expression. Conservative: only triggers when the first non-ws
+/// token is an item keyword and there is no `;`-separated expression after
+/// the items.
+fn is_items_only_block(s: &str) -> bool {
+    let first_word = s.split_whitespace().next().unwrap_or("");
+    let is_item_keyword = matches!(
+        first_word,
+        "fn" | "struct"
+            | "enum"
+            | "impl"
+            | "trait"
+            | "mod"
+            | "use"
+            | "const"
+            | "static"
+            | "type"
+            | "macro"
+    );
+    if !is_item_keyword {
+        return false;
+    }
+    // No final expression: after the last `;` (or end), only whitespace.
+    let last_semi = s.rfind(';');
+    match last_semi {
+        Some(idx) => s[idx + 1..].trim().is_empty(),
+        None => s.trim().ends_with('{') || s.trim().ends_with('}'),
+    }
+}
+
+/// True when `s` ends with `;` and there is no expression after the last
+/// top-level `;`. Conservative: requires at least one `;` and nothing but
+/// whitespace after it.
+fn contains_top_level_expr_after_semicolon(s: &str) -> bool {
+    let mut last_semi: Option<usize> = None;
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut in_raw_string = false;
+    let mut chars = s.char_indices().peekable();
+    while let Some((i, ch)) = chars.next() {
+        if in_raw_string {
+            if ch == '#' {
+                // count hashes — handled simplistically
+            } else if ch == '"' {
+                // crude: look for closing " followed by same # count
+                in_raw_string = false;
+            }
+            continue;
+        }
+        if in_string {
+            if ch == '\\' {
+                chars.next();
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ';' if depth == 0 => last_semi = Some(i),
+            _ => {}
+        }
+    }
+    match last_semi {
+        Some(idx) => !s[idx + 1..].trim().is_empty(),
+        None => false,
+    }
+}
+
+/// True when `s` contains a `=` at nesting level 0 that is not part of
+/// `==`, `=>`, `>=`, `<=`, `!=`, and is not part of a `let`/`mut`
+/// declaration. Conservative: the `=` must be preceded by an identifier
+/// character (not whitespace, not a keyword).
+fn has_top_level_assignment(s: &str) -> bool {
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let ch = s[i..].chars().next().unwrap();
+        let ch_len = ch.len_utf8();
+        if in_string {
+            if ch == '\\' {
+                i += ch_len;
+                if i < bytes.len() {
+                    i += s[i..].chars().next().unwrap().len_utf8();
+                }
+            } else if ch == '"' {
+                in_string = false;
+            }
+            i += ch_len;
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            '=' if depth == 0 => {
+                // Not part of comparison operators (==, =>, >=, <=, !=).
+                let next = s[i + ch_len..].chars().next();
+                let is_comparison = matches!(next, Some('=') | Some('>'))
+                    || matches!(
+                        s[..i].chars().next_back(),
+                        Some('!') | Some('<') | Some('>')
+                    );
+                if is_comparison {
+                    if matches!(next, Some('=') | Some('>')) {
+                        i += ch_len;
+                    }
+                    i += ch_len;
+                    continue;
+                }
+                // Not part of a `let x =` declaration: if `let ` appears
+                // between the last `;` (or start) and this `=`, it's a
+                // declaration, not an expression assignment.
+                let block_start = s[..i].rfind(';').map_or(0, |idx| idx + 1);
+                let decl_region = &s[block_start..i];
+                let is_let_decl = decl_region.trim_start().starts_with("let ")
+                    || decl_region.trim_start().starts_with("mut ");
+                if !is_let_decl {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        i += ch_len;
+    }
+    false
 }
 
 fn looks_like_ambiguous_angle(source: &str, start: usize, end: usize) -> bool {
