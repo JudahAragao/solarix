@@ -1043,28 +1043,131 @@ fn dom_integer_property(name: &str) -> Option<&'static str> {
 
 /// Conservative check for a Rust qualified path `<T as Trait>::item` at `start`.
 fn looks_like_qualified_path(source: &str, start: usize, end: usize) -> bool {
-    let bytes = source.as_bytes();
-    let end = end.min(bytes.len());
-    let mut i = start + 1;
+    let end = end.min(source.len());
+    let mut i = start + 1; // position after '<'
     if i >= end {
         return false;
     }
-    while i < end {
-        let ch = source[i..].chars().next().unwrap();
+
+    // 1. Read the type: an identifier possibly followed by generics `<...>`,
+    //    or an associated-path segment `<Type>::Item` / `<Type as Trait>::Item`.
+    if !read_qualified_type(source, &mut i, end) {
+        return false;
+    }
+    while i < end && source[i..].chars().next().unwrap().is_ascii_whitespace() {
+        i += 1;
+    }
+
+    // 2. Optional `<Type as Trait>` form.
+    let mut had_as = false;
+    let mut had_double_colon = false;
+    if i + 2 <= end && &source[i..i + 2] == "as" {
+        had_as = true;
+        i += 2;
+        while i < end && source[i..].chars().next().unwrap().is_ascii_whitespace() {
+            i += 1;
+        }
+        if !read_ident(source, &mut i, end) {
+            return false;
+        }
+        while i < end && source[i..].chars().next().unwrap().is_ascii_whitespace() {
+            i += 1;
+        }
+    } else if i + 2 <= end && &source[i..i + 2] == "::" {
+        // 3. `<Type>::Item` form (no `as`).
+        had_double_colon = true;
+        i += 2;
+        if !read_ident(source, &mut i, end) {
+            return false;
+        }
+        while i < end && source[i..].chars().next().unwrap().is_ascii_whitespace() {
+            i += 1;
+        }
+    }
+
+    // A qualified path requires either `as Trait` or `::Item`; a bare
+    // `<Type>` is markup, not a qualified path.
+    if !had_as && !had_double_colon {
+        return false;
+    }
+
+    // 4. Closing `>`.
+    i < end && source[i..].starts_with('>')
+}
+
+/// Reads a qualified type starting at `i`, advancing `i` past it.
+///
+/// A type is an identifier, optionally followed by `::` segments and/or a
+/// turbofish `<...>` suffix. Nested generics are balanced manually so that
+/// `<Vec<u8> as IntoIterator>::Item` is parsed as a single type.
+fn read_qualified_type(source: &str, i: &mut usize, end: usize) -> bool {
+    if !read_ident(source, i, end) {
+        return false;
+    }
+    loop {
+        while *i < end && source[*i..].chars().next().unwrap().is_ascii_whitespace() {
+            *i += 1;
+        }
+        if *i + 2 <= end && &source[*i..*i + 2] == "::" {
+            *i += 2;
+            while *i < end && source[*i..].chars().next().unwrap().is_ascii_whitespace() {
+                *i += 1;
+            }
+            if !read_ident(source, i, end) {
+                return false;
+            }
+            continue;
+        }
+        if *i < end && source[*i..].starts_with('<') {
+            if !read_turbofish(source, i, end) {
+                return false;
+            }
+            continue;
+        }
+        break;
+    }
+    true
+}
+
+/// Reads a turbofish `<...>` generics list, balancing nested brackets.
+fn read_turbofish(source: &str, i: &mut usize, end: usize) -> bool {
+    assert!(source[*i..].starts_with('<'));
+    let mut depth = 0;
+    while *i < end {
+        let ch = source[*i..].chars().next().unwrap();
+        match ch {
+            '<' => {
+                depth += 1;
+                *i += ch.len_utf8();
+            }
+            '>' => {
+                depth -= 1;
+                *i += ch.len_utf8();
+                if depth == 0 {
+                    return true;
+                }
+            }
+            _ => {
+                *i += ch.len_utf8();
+            }
+        }
+    }
+    false
+}
+
+/// Reads a Rust identifier (identifier or path segment) starting at `i`,
+/// advancing `i` past it.
+fn read_ident(source: &str, i: &mut usize, end: usize) -> bool {
+    let start = *i;
+    while *i < end {
+        let ch = source[*i..].chars().next().unwrap();
         if ch.is_alphanumeric() || ch == '_' {
-            i += ch.len_utf8();
+            *i += ch.len_utf8();
         } else {
             break;
         }
     }
-    while i < end && bytes[i].is_ascii_whitespace() {
-        i += 1;
-    }
-    if i + 2 > end || &source[i..i + 2] != "as" {
-        return false;
-    }
-    let after = source[i + 2..end].chars().next();
-    after.is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+    *i > start
 }
 
 fn looks_like_ambiguous_angle(source: &str, start: usize, end: usize) -> bool {

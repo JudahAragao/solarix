@@ -649,3 +649,49 @@ pub fn Parent() -> DomNode {
         );
     }
 }
+
+#[test]
+fn qualified_path_with_as_stays_rust() {
+    // `<Vec<u8> as IntoIterator>::Item` is a Rust qualified path, not markup.
+    let source = r#"
+pub fn View() -> DomNode {
+    let item: <Vec<u8> as IntoIterator>::Item = Default::default();
+    <div>{item}</div>
+}
+"#;
+    let client = client(source);
+    assert!(client.contains("<Vec<u8> as IntoIterator>::Item"));
+    assert!(!client.contains("E-AMBIGUOUS"));
+}
+
+#[test]
+fn qualified_path_without_as_stays_rust() {
+    // `<u32 as Default>::default()` and the `<T>::ASSOC` form are Rust
+    // qualified paths without `as`, not markup.
+    let source = r#"
+pub fn View() -> DomNode {
+    let x = <u32 as Default>::default();
+    let y: <T>::Assoc = default();
+    <div>{x}{y}</div>
+}
+"#;
+    let client = client(source);
+    assert!(client.contains("<u32 as Default>::default()"));
+    assert!(client.contains("<T>::Assoc"));
+    assert!(!client.contains("E-AMBIGUOUS"));
+}
+
+#[test]
+fn ambiguous_angle_bracket_is_not_unterminated_tag() {
+    // A lone `<` followed by an element start that cannot be parsed as a
+    // qualified path is not an unterminated tag — it is diagnosed as an
+    // error (E-AMBIGUOUS or E-SPREAD depending on context).
+    let code = error_code(
+        r#"
+pub fn View() -> DomNode {
+    <div {x = y}</div>
+}
+"#,
+    );
+    assert_ne!(code, "E-UNTERMINATED_TAG");
+}
