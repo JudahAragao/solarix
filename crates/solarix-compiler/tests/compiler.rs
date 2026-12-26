@@ -834,3 +834,73 @@ pub fn View() -> DomNode {
     );
     assert_eq!(code, "E-RSX_MACRO");
 }
+
+#[test]
+fn void_children_message_names_the_void_rule() {
+    let code = error_code(
+        r#"
+pub fn View() -> DomNode {
+    <div><br></br>
+}
+"#,
+    );
+    assert_eq!(code, "E-VOID_CHILDREN");
+    let full = compile(
+        r#"
+pub fn View() -> DomNode {
+    <div><br></br>
+}
+"#,
+        "test.rsx",
+        Target::Client,
+    )
+    .unwrap_err();
+    let msg = format!("{:?}", full[0]);
+    assert!(
+        msg.contains("cannot have children"),
+        "void-children diagnostic must name the rule: {msg}"
+    );
+}
+
+#[test]
+fn quoted_attr_value_handles_escaped_quote() {
+    let source = r#"
+pub fn View() -> DomNode {
+    <div class="a\"b\\c">x</div>
+}
+"#;
+    let client = client(source);
+    // \" -> &quot; in HTML, \\ -> \ in HTML
+    assert!(
+        client.contains("&quot;"),
+        "escaped quote must become &quot;"
+    );
+    assert!(
+        !client.contains(r#"class="a""#),
+        "unescaped quote must not appear"
+    );
+}
+
+#[test]
+fn content_after_void_element_is_sibling() {
+    // D3: <br>text keeps sibling semantics — content after a void element
+    // belongs to the parent, not the void element.
+    let source = r#"
+pub fn View() -> DomNode {
+    <div><br>after</div>
+}
+"#;
+    let client = client(source);
+    assert!(client.contains("<br>after"));
+}
+
+#[test]
+fn debug_quoted_attr() {
+    let source = r#"
+pub fn View() -> DomNode {
+    <div class="a\"b\\c">x</div>
+}
+"#;
+    let client = client(source);
+    eprintln!("CLIENT:\n{client}\nEND");
+}

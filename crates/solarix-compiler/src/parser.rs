@@ -272,21 +272,6 @@ impl<'a, 'd> Parser<'a, 'd> {
             }
             break;
         }
-        if !has_path {
-            // Native HTML names may contain '-'; component paths cannot.
-            while i < bytes.len() && bytes[i] == b'-' {
-                i += 1;
-                while i < bytes.len() {
-                    let b = bytes[i];
-                    if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' {
-                        i += 1;
-                    } else {
-                        break;
-                    }
-                }
-                name.push_str(&source[..0]);
-            }
-        }
         // Re-read native hyphenated names cleanly when there was no path.
         if !has_path {
             let mut j = start;
@@ -429,8 +414,14 @@ impl<'a, 'd> Parser<'a, 'd> {
                 b'"' => {
                     let value_start = i + 1;
                     let mut end = value_start;
-                    while end < bytes.len() && bytes[end] != b'"' {
-                        end += 1;
+                    while end < bytes.len() {
+                        if bytes[end] == b'\\' && end + 1 < bytes.len() {
+                            end += 2; // skip escaped char (\" or \\)
+                        } else if bytes[end] == b'"' {
+                            break;
+                        } else {
+                            end += 1;
+                        }
                     }
                     if end >= bytes.len() {
                         self.error(
@@ -443,7 +434,24 @@ impl<'a, 'd> Parser<'a, 'd> {
                         );
                         return Err(());
                     }
-                    let value = source[value_start..end].to_string();
+                    let raw = &source[value_start..end];
+                    let mut value = String::with_capacity(raw.len());
+                    let mut chars = raw.chars().peekable();
+                    while let Some(ch) = chars.next() {
+                        if ch == '\\' {
+                            match chars.next() {
+                                Some('"') => value.push('"'),
+                                Some('\\') => value.push('\\'),
+                                Some(other) => {
+                                    value.push('\\');
+                                    value.push(other);
+                                }
+                                None => value.push('\\'),
+                            }
+                        } else {
+                            value.push(ch);
+                        }
+                    }
                     let span = Span {
                         start,
                         end: end + 1,
@@ -601,7 +609,11 @@ impl<'a, 'd> Parser<'a, 'd> {
                             end: close_end,
                         },
                         code,
-                        format!("expected `</{parent_name}>`, found `</{name}>`"),
+                        if is_void_element(&name) {
+                            format!("void element `<{name}>` cannot have children")
+                        } else {
+                            format!("expected `</{parent_name}>`, found `</{name}>`")
+                        },
                     );
                     return Err(());
                 }
