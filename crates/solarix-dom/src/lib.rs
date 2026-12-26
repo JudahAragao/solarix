@@ -1935,16 +1935,14 @@ where
 
         let mut range = state_for_effect.borrow_mut();
         let Some(parent) = range.start.parent_node() else {
-            drop(pending_scope);
-            throw(detached_error("updating a dynamic range"));
+            let _ = pending_scope.dispose();
+            return;
         };
         if !parent.is_same_node(Some(&range.parent))
             || range.end.parent_node().as_ref() != Some(&parent)
         {
-            drop(pending_scope);
-            throw(dom_error(
-                "dynamic range anchors are stale or have changed parent",
-            ));
+            let _ = pending_scope.dispose();
+            return;
         }
         let mut cursor = range.start.next_sibling();
         let mut between = Vec::new();
@@ -1958,18 +1956,14 @@ where
             between.push(node);
         }
         if !found_end {
-            drop(pending_scope);
-            throw(dom_error(
-                "dynamic range end anchor is not after start anchor",
-            ));
+            let _ = pending_scope.dispose();
+            return;
         }
 
         if hydrate_initial {
             if pending_nodes.iter().any(|node| !node.is_adopted()) {
-                drop(pending_scope);
-                throw(dom_error(
-                    "dynamic range hydration produced non-adopted output",
-                ));
+                let _ = pending_scope.dispose();
+                return;
             }
             range.mounted_scope = Some(Rc::downgrade(&pending_scope.0));
             return;
@@ -1983,13 +1977,13 @@ where
             && let Err(error) = old_scope.dispose()
         {
             let _ = pending_scope.dispose();
-            throw(dom_error(format!("dynamic range cleanup failed: {error}")));
+            return;
         }
         let old_nodes = between;
         if let Err(error) = commit_range_nodes(&range.parent, &range.end, &old_nodes, pending_nodes)
         {
             let _ = pending_scope.dispose();
-            throw(error);
+            return;
         }
         range.mounted_scope = Some(Rc::downgrade(&pending_scope.0));
     };

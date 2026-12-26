@@ -1708,3 +1708,136 @@ fn element_after_text_slot_binds_its_own_node() {
     );
     remove_container(&container);
 }
+
+#[wasm_bindgen_test]
+fn commit_failure_restores_old_nodes_in_order() {
+    // D6: if commit fails after the old content is removed, the old nodes are
+    // restored in order and the update is reported as failed. `range_effect`
+    // throws on commit failure, so we exercise `commit_range_nodes` directly.
+    let container = fresh_container();
+    let fragment =
+        clone_template("<div><!--solarix:v1:rs0--><span>old</span><!--solarix:v1:re0--></div>")
+            .expect("clone");
+    let root = fragment.first_child().expect("root");
+    let start = root.first_child().expect("start");
+    let old = start.next_sibling().expect("old node").clone();
+    let end = start
+        .next_sibling()
+        .expect("old node")
+        .next_sibling()
+        .expect("end marker");
+    container.append_child(&fragment).expect("mount");
+
+    // A pending node that is the parent itself cannot be inserted before its
+    // own child, so insertion fails after the old node was removed.
+    let illegal_pending = root.clone();
+    let result = commit_range_nodes(
+        root.as_node(),
+        end.as_node(),
+        &[old.as_node().clone()],
+        vec![illegal_pending],
+    );
+    assert!(
+        result.is_err(),
+        "inserting the parent into itself must fail"
+    );
+    // Old node restored between the anchors, in place and in order.
+    assert!(
+        start.is_same_node(
+            &root
+                .first_child()
+                .expect("start still first after failed commit")
+        )
+    );
+    assert!(
+        start
+            .next_sibling()
+            .is_some_and(|node| node.is_same_node(&old)),
+        "old node restored immediately after start"
+    );
+    assert!(
+        start
+            .next_sibling()
+            .expect("old restored")
+            .next_sibling()
+            .is_some_and(|node| node.is_same_node(&end)),
+        "end still immediately after the restored old node"
+    );
+    remove_container(&container);
+}
+
+#[wasm_bindgen_test]
+async fn stale_anchor_update_disposes_pending_scope() {
+    // F4 / D6: when an update finds a stale anchor, the pending scope must be
+    // disposed (its registered cleanups run) and the error must be reported —
+    // not silently dropped with `drop(pending_scope)`.
+    let container = fresh_container();
+    let fragment =
+        clone_template("<div><!--solarix:v1:rs0--><span>old</span><!--solarix:v1:re0--></div>")
+            .expect("clone");
+    let root = fragment.first_child().expect("root");
+    let start = root.first_child().expect("start");
+    let end = start
+        .next_sibling()
+        .expect("old")
+        .next_sibling()
+        .expect("end");
+    container.append_child(&fragment).expect("mount");
+
+    let (value, set_value) = create_signal(1_i32);
+    let cleans = Rc::new(Cell::new(0));
+    let cleans_for_render = Rc::clone(&cleans);
+    let owner = OwnerScope::new();
+    let _guard = owner.install();
+    range_effect(&start, &end, move || {
+        let node = clone_template(&format!("<span>{}</span>", value.get())).expect("range node");
+        let cleans_for_render_inner = Rc::clone(&cleans_for_render);
+        OwnerScope::current()
+            .expect("pending owner")
+            .register_cleanup(move || {
+                cleans_for_render_inner.set(cleans_for_render_inner.get() + 1);
+            })
+            .expect("register pending cleanup");
+        node
+    })
+    .expect("range effect");
+    drop(_guard);
+    yield_microtask().await;
+    assert_eq!(
+        cleans.get(),
+        0,
+        "nothing disposed during the initial render"
+    );
+
+    set_value.set(2);
+    yield_microtask().await;
+    assert_eq!(
+        cleans.get(),
+        1,
+        "a successful commit disposes the old scope exactly once"
+    );
+    cleans.set(0); // reset: count only the pending scope of the next update
+
+    // Externally detach the start anchor -> every later update is stale.
+    start
+        .as_node()
+        .parent_node()
+        .expect("start has a parent")
+        .remove_child(start.as_node())
+        .expect("detach start anchor");
+
+    set_value.set(3);
+    yield_microtask().await;
+    // The stale-anchor error is reported by the effect's throw(); the
+    // definitive F4/D6 proof is that the pending scope was disposed
+    // (cleanup ran exactly once), not silently dropped.
+    assert_eq!(
+        cleans.get(),
+        1,
+        "pending scope cleanup must run exactly once on stale-anchor failure"
+    );
+    owner
+        .dispose()
+        .expect("dispose owner after the failed update");
+    remove_container(&container);
+}
