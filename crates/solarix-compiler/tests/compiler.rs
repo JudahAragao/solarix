@@ -588,3 +588,19 @@ fn rustc_rejects_wrong_target_node_type() {
 fn rustc_rejects_unknown_prop_field() {
     rustc_rejects_fixture("unknown_prop.rsx", "no field named `unknown`");
 }
+
+#[test]
+fn static_path_counts_text_slot_as_three_physical_nodes() {
+    let source = r#"
+pub fn View() -> DomNode {
+    <p>{x}<b class={c}/></p>
+}
+"#;
+    let client = client(source);
+    // text slot emits 3 physical nodes in the template: <!--t0-->, ​, <!--te0-->
+    // so an element after it must be addressed at child index 3, not 1
+    assert!(
+        client.contains("resolve_path(&__solarix_root, &[0, 3])"),
+        "expected static path [0, 3] for <b> after a text slot; generated:\n{client}"
+    );
+}

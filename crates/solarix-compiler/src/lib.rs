@@ -163,10 +163,22 @@ struct SsrBuilder {
     next_temp: usize,
 }
 
+#[derive(Clone, Copy)]
 enum SlotKind {
     Text,
     Range,
     Children,
+}
+
+/// Physical nodes a slot pushes into the static template HTML. Static child
+/// paths are physical offsets, so every `child_index` advance must match this.
+fn slot_node_count(kind: SlotKind) -> usize {
+    match kind {
+        // <!--tN--> + dedicated text node + <!--teN-->
+        SlotKind::Text => 3,
+        // <!--rsN--> + <!--reN--> (adjacent in the static template)
+        SlotKind::Range | SlotKind::Children => 2,
+    }
 }
 
 impl Compiler<'_> {
@@ -549,7 +561,7 @@ impl Compiler<'_> {
                             builder.html.push_str(&format!("<!--{marker}-->"));
                             builder.html.push('\u{200B}');
                             builder.html.push_str(&format!("<!--{end_marker}-->"));
-                            child_index += 1;
+                            child_index += slot_node_count(kind);
                             builder.resolutions.push(format!(
                                 "let __solarix_marker_{id} = ::solarix_dom::find_marker(&__solarix_root, \"{marker}\").unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));"
                             ));
@@ -566,7 +578,7 @@ impl Compiler<'_> {
                             builder
                                 .html
                                 .push_str(&format!("<!--{start_marker}--><!--{end_marker}-->"));
-                            child_index += 2;
+                            child_index += slot_node_count(kind);
                             builder.resolutions.push(format!(
                                 "let __solarix_rs_{id} = ::solarix_dom::find_marker(&__solarix_root, \"{start_marker}\").unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));"
                             ));

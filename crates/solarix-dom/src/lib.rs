@@ -1442,17 +1442,14 @@ fn hydration_child_at(parent: &Node, target: usize) -> Option<Node> {
                 continue;
             }
             if marker.starts_with("solarix:v1:t") {
+                // Text slots occupy three physical nodes in both the static
+                // template and the server output: <!--tN-->, the dedicated
+                // text node, <!--teN-->. Count every node; never skip.
                 if logical_index == target {
                     return Some(node);
                 }
                 logical_index += 1;
                 child = node.next_sibling();
-                if child
-                    .as_ref()
-                    .is_some_and(|next| next.node_type() == Node::TEXT_NODE)
-                {
-                    child = child.and_then(|next| next.next_sibling());
-                }
                 continue;
             }
         }

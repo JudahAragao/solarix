@@ -9,7 +9,7 @@ use solarix_dom::{
     clone_template, clone_template_or_throw, commit_range_nodes, component_range,
     diagnose_hydration_template, find_marker, hydrate, hydrate_existing,
     hydrate_existing_with_template, listen, prepare_range_output, range_effect,
-    read_hydration_state, validate_hydration_state, validate_hydration_template,
+    read_hydration_state, resolve_path, validate_hydration_state, validate_hydration_template,
 };
 use solarix_reactivity::{create_effect, create_signal};
 use wasm_bindgen::JsCast;
@@ -1644,5 +1644,67 @@ async fn owner_scope_disposes_children_listeners_effects_and_cleanups() {
     assert!(OwnerScope::current().is_none());
     first.dispose().expect("dispose first");
 
+    remove_container(&container);
+}
+
+#[wasm_bindgen_test]
+fn element_after_text_slot_binds_its_own_node() {
+    let container = fresh_container();
+    let server_html =
+        "<p><!--solarix:v1:t0-->\u{200B}<!--solarix:v1:te0--><b class=\"hi\"></b></p>";
+    let fragment = clone_template(server_html).expect("clone");
+    let root = fragment.first_child().expect("root p");
+
+    // expected <b>: p -> t0 comment -> ZWSP text -> te0 comment -> <b>
+    let expected_b = root
+        .first_child()
+        .expect("t0 marker")
+        .next_sibling()
+        .expect("zwsp text")
+        .next_sibling()
+        .expect("te0 marker")
+        .next_sibling()
+        .expect("b element");
+
+    // raw walk: generated code resolves against the template fragment, where
+    // static paths are physical offsets (p=0; t0=0, ZWSP=1, te0=2, b=3)
+    let raw = resolve_path(&fragment, &[0, 3]).expect("raw resolve <b> after text slot");
+    assert!(
+        raw.is_same_node(&expected_b),
+        "raw path [0, 3] must bind the <b> element"
+    );
+    container.append_child(&fragment).expect("mount");
+
+    // hydration walk: the same physical path must resolve the same node
+    // (capture the resolution result instead of panicking inside render —
+    // a panic in the render closure aborts the hydration transaction)
+    let hydration_error = Rc::new(RefCell::new(None::<JsValue>));
+    let error_for_render = Rc::clone(&hydration_error);
+    let result = hydrate_existing(&root, move || {
+        let adopted = clone_template_or_throw(server_html);
+        match resolve_path(&adopted, &[0, 3]) {
+            Ok(resolved) => assert!(
+                resolved.is_same_node(&expected_b),
+                "hydration path [0, 3] must bind the <b> element"
+            ),
+            Err(error) => {
+                error_for_render.borrow_mut().replace(error);
+            }
+        }
+        adopted
+    });
+    assert!(
+        result.is_ok(),
+        "hydration transaction must succeed: {:?}",
+        result.err().map(|error| format!("{error:?}"))
+    );
+    assert!(
+        hydration_error.borrow().is_none(),
+        "hydration path [0, 3] must resolve the <b> element: {:?}",
+        hydration_error
+            .borrow()
+            .as_ref()
+            .map(|error| format!("{error:?}"))
+    );
     remove_container(&container);
 }
