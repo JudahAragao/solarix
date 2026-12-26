@@ -6,7 +6,7 @@ use std::rc::Rc;
 use solarix_dom::{
     DomNode, EventListenerHandle, EventListenerOptions, HydrationExpectation, MarkerKind,
     OwnerScope, ScopeDisposed, add_event_listener, add_event_listener_with_options, attach_owner,
-    clone_template, clone_template_or_throw, commit_range_nodes, component_range,
+    child_scope, clone_template, clone_template_or_throw, commit_range_nodes, component_range,
     diagnose_hydration_template, find_marker, hydrate, hydrate_existing,
     hydrate_existing_with_template, is_hydrated, listen, prepare_range_output, range_effect,
     read_hydration_state, resolve_path, validate_hydration_state, validate_hydration_template,
@@ -1925,5 +1925,76 @@ async fn second_hydration_of_same_root_is_rejected() {
         is_hydrated(root.as_node()),
         "root stays marked hydrated after failed re-hydration"
     );
+    remove_container(&container);
+}
+
+#[wasm_bindgen_test]
+async fn each_range_item_runs_in_its_own_child_scope() {
+    // M4: each range item runs in its own child scope. The generated code
+    // wraps the item body in child_scope() (child of the range's pending
+    // scope), so when the range is replaced the old item scope is disposed
+    // and its cleanups run exactly once.
+    let container = fresh_container();
+    let fragment =
+        clone_template("<div><!--solarix:v1:rs0--><span>old</span><!--solarix:v1:re0--></div>")
+            .expect("clone");
+    let root = fragment.first_child().expect("root");
+    let start = root.first_child().expect("start");
+    let end = start
+        .next_sibling()
+        .expect("old")
+        .next_sibling()
+        .expect("end");
+    container.append_child(&fragment).expect("mount");
+
+    let (value, set_value) = create_signal(1_i32);
+    let cleans = Rc::new(Cell::new(0));
+    let cleans_for_render = Rc::clone(&cleans);
+    let owner = OwnerScope::new();
+    let _owner_guard = owner.install();
+    range_effect(&start, &end, move || {
+        // child_scope() inside range_effect render is a child of the range's
+        // pending scope (the owner installed during render).
+        let scope = child_scope().expect("item child scope");
+        let _scope_guard = scope.install();
+        let cleans_for_render_inner = Rc::clone(&cleans_for_render);
+        OwnerScope::current()
+            .expect("item owner")
+            .register_cleanup(move || {
+                cleans_for_render_inner.set(cleans_for_render_inner.get() + 1);
+            })
+            .expect("register item cleanup");
+        let node = clone_template(&format!("<span>{}</span>", value.get())).expect("range node");
+        drop(_scope_guard);
+        node
+    })
+    .expect("range effect");
+    drop(_owner_guard);
+    yield_microtask().await;
+    assert_eq!(
+        cleans.get(),
+        0,
+        "nothing disposed during the initial render"
+    );
+
+    // Re-render: old pending scope (and its item child scope) is disposed,
+    // so the old item's cleanup runs exactly once.
+    set_value.set(2);
+    yield_microtask().await;
+    assert_eq!(
+        cleans.get(),
+        1,
+        "old item child scope cleanup ran exactly once"
+    );
+
+    // Only the new node remains between the anchors.
+    let first = start.next_sibling().expect("new range node");
+    assert_eq!(first.text_content().as_deref(), Some("2"));
+    assert!(
+        first.next_sibling().is_some_and(|node| node == end),
+        "end marker immediately after the new node"
+    );
+
+    owner.dispose().expect("dispose owner");
     remove_container(&container);
 }

@@ -589,8 +589,11 @@ impl Compiler<'_> {
                                 "let __solarix_re_{id} = ::solarix_dom::find_marker(&__solarix_root, \"{end_marker}\").unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));"
                             ));
                             if matches!(kind, SlotKind::Range) {
+                                // Every range item runs in its own child scope
+                                // (DYNAMIC_RANGES §5). Old item scopes are
+                                // disposed when the range is replaced.
                                 builder.actions.push(format!(
-                                    "::solarix_dom::handle_result(::solarix_dom::range_effect(&__solarix_rs_{id}, &__solarix_re_{id}, move || {rewritten}));"
+                                    "::solarix_dom::handle_result(::solarix_dom::range_effect(&__solarix_rs_{id}, &__solarix_re_{id}, move || {{\n            let __solarix_scope = ::solarix_dom::child_scope().unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));\n            let __solarix_scope_guard = __solarix_scope.install();\n            let __solarix_result = {rewritten};\n            drop(__solarix_scope_guard);\n            __solarix_result\n        }}));"
                                 ));
                             } else {
                                 builder.actions.push(format!(
