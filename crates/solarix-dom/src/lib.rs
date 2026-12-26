@@ -1006,6 +1006,15 @@ where
             "hydration root must be an existing element or node",
         ));
     }
+    // M1: a root that is already hydrated cannot be hydrated again — the mark
+    // is set only after a fully successful activation and is never cleared.
+    if root.is_element() {
+        if let Ok(el) = root.require_element("checking hydration mark") {
+            if el.get_attribute("data-solarix-hydrated").as_deref() == Some("solarix:v1") {
+                return Err(dom_error("hydration root already hydrated"));
+            }
+        }
+    }
     HYDRATION_ROOT.with(|slot| {
         if slot.borrow().is_some() {
             return Err(dom_error("nested root hydration is not supported"));
@@ -1049,7 +1058,14 @@ where
             }
         }
         Ok(value) if consumed && value.node.is_same_node(Some(&root.node)) => match activation {
-            Ok(()) => Ok(value.with_owner(owner)),
+            Ok(()) => {
+                // AGENTS §9.4 step 8: mark the root as hydrated only after
+                // complete structural validation and activation.
+                if root.is_element() {
+                    let _ = root.set_attribute("data-solarix-hydrated", "solarix:v1");
+                }
+                Ok(value.with_owner(owner))
+            }
             Err(error) => {
                 let _ = owner.dispose();
                 Err(error)
@@ -1076,6 +1092,17 @@ where
             Err(dom_error(message))
         }
     }
+}
+
+/// Returns `true` when the root has been marked as hydrated by a successful
+/// `hydrate_existing` call. The mark is set only after complete structural
+/// validation and activation, and is never cleared — a hydrated root cannot
+/// be hydrated again (AGENTS §9.4 step 8).
+pub fn is_hydrated(node: &Node) -> bool {
+    node.dyn_ref::<web_sys::Element>()
+        .and_then(|el| el.get_attribute("data-solarix-hydrated"))
+        .as_deref()
+        .is_some_and(|value| value == "solarix:v1")
 }
 
 /// Validates the generated static template against an existing SSR root

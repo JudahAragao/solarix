@@ -8,7 +8,7 @@ use solarix_dom::{
     OwnerScope, ScopeDisposed, add_event_listener, add_event_listener_with_options, attach_owner,
     clone_template, clone_template_or_throw, commit_range_nodes, component_range,
     diagnose_hydration_template, find_marker, hydrate, hydrate_existing,
-    hydrate_existing_with_template, listen, prepare_range_output, range_effect,
+    hydrate_existing_with_template, is_hydrated, listen, prepare_range_output, range_effect,
     read_hydration_state, resolve_path, validate_hydration_state, validate_hydration_template,
 };
 use solarix_reactivity::{create_effect, create_signal};
@@ -1839,5 +1839,91 @@ async fn stale_anchor_update_disposes_pending_scope() {
     owner
         .dispose()
         .expect("dispose owner after the failed update");
+    remove_container(&container);
+}
+
+#[wasm_bindgen_test]
+async fn second_hydration_of_same_root_is_rejected() {
+    // M1: hydrating the same root twice must fail the second time with a
+    // structured "already hydrated" diagnostic and must not duplicate
+    // listeners/effects.
+    let container = fresh_container();
+    let fragment = clone_template(
+        "<div><!--solarix:v1:t0-->\\u{200B}<!--solarix:v1:te0--><button id=\"go\">Go</button></div>",
+    )
+    .expect("clone");
+    let root = fragment.first_child().expect("root div");
+    container.append_child(&fragment).expect("mount");
+
+    // Before hydration the root is not marked.
+    assert!(!is_hydrated(root.as_node()), "root must not be marked yet");
+
+    let clicks = Rc::new(Cell::new(0));
+    let clicks_for_handler = Rc::clone(&clicks);
+    let result = hydrate_existing(&root, move || {
+        let adopted = clone_template_or_throw(
+            "<div><!--solarix:v1:t0-->\\u{200B}<!--solarix:v1:te0--><button id=\"go\">Go</button></div>",
+        );
+        let button = adopted
+            .first_child()
+            .expect("button")
+            .next_sibling()
+            .expect("button element");
+        listen(&button, "click", move |_| {
+            clicks_for_handler.set(clicks_for_handler.get() + 1);
+        })
+        .expect("register click listener");
+        adopted
+    });
+    assert!(result.is_ok(), "first hydration must succeed: {result:?}");
+    assert!(
+        is_hydrated(root.as_node()),
+        "root must be marked hydrated after success"
+    );
+
+    // Trigger the listener once to prove it is live.
+    let button = root
+        .first_child()
+        .expect("button")
+        .next_sibling()
+        .expect("button element");
+    button
+        .as_node()
+        .dispatch_event(&Event::new("click").expect("click event"))
+        .expect("dispatch click");
+    yield_microtask().await;
+    assert_eq!(clicks.get(), 1, "click listener fired exactly once");
+
+    // Second hydration of the same root must be rejected.
+    let result2 = hydrate_existing(&root, move || {
+        clone_template_or_throw(
+            "<div><!--solarix:v1:t0-->\\u{200B}<!--solarix:v1:te0--><button id=\"go\">Go</button></div>",
+        )
+    });
+    assert!(
+        result2.is_err(),
+        "second hydration of the same root must fail: {result2:?}"
+    );
+    let err_text = format!("{result2:?}");
+    assert!(
+        err_text.contains("already hydrated") || err_text.contains("hydrated"),
+        "error must report the root is already hydrated: {err_text}"
+    );
+
+    // The original listener still fires exactly once more (not duplicated).
+    button
+        .as_node()
+        .dispatch_event(&Event::new("click").expect("click event"))
+        .expect("dispatch click");
+    yield_microtask().await;
+    assert_eq!(
+        clicks.get(),
+        2,
+        "original listener still fires; no duplicate listener attached"
+    );
+    assert!(
+        is_hydrated(root.as_node()),
+        "root stays marked hydrated after failed re-hydration"
+    );
     remove_container(&container);
 }
