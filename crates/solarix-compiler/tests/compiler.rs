@@ -822,3 +822,15 @@ fn expression_categories_match_spec() {
         }
     }
 }
+
+#[test]
+fn rsx_macro_invocation_is_diagnosed() {
+    let code = error_code(
+        r#"
+pub fn View() -> DomNode {
+    rsx! { <div/> }
+}
+"#,
+    );
+    assert_eq!(code, "E-RSX_MACRO");
+}

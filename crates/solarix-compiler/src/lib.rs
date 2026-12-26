@@ -266,6 +266,20 @@ impl Compiler<'_> {
                     }
                 }
                 let ident = &source[ident_start..i];
+                // M9: diagnose rsx! macro usage — JSX-like markup is the only
+                // supported authoring syntax in v0.1.0.
+                if ident == "rsx" && i < end && source[i..].starts_with('!') {
+                    self.error(
+                        Span {
+                            start: ident_start,
+                            end: (i + 1).min(end),
+                        },
+                        "E-RSX_MACRO",
+                        "rsx! macro syntax is not supported in v0.1.0; write JSX-like markup directly",
+                    );
+                    self.failed = true;
+                    break;
+                }
                 out.push_str(ident);
                 expect_expr = matches!(ident, "return" | "else" | "if");
                 continue;
