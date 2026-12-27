@@ -53,3 +53,19 @@ failure from activating a partial hydrated tree.
 ## 9. Tests
 
 Text updates only its node; sibling insertion never retargets effects; nested ranges preserve slot identity; detached handles report errors; attribute/property targets are correct; repeated mounts resolve deterministically.
+
+## 10. v0.2.0 development replacement
+
+Development hot replacement is root-scoped. Before a new generated client root
+is activated, the current root MUST be disposed through the same public
+ownership path used for ordinary unmounting. Disposal includes effects,
+listeners, child scopes, range resources, callbacks, and DOM references.
+
+The replacement MUST validate and construct the new root before exposing it as
+active. A failed construction or hydration leaves no partially active new
+root. The development bridge MUST NOT retarget old effects to new DOM nodes or
+reuse stale slot handles.
+
+Root replacement does not preserve component identity, keyed list identity, or
+arbitrary signal values. Only explicitly registered serializable development
+state may cross the replacement boundary.

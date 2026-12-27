@@ -85,3 +85,19 @@ Type-level result categories (for example, type mismatches, trait bounds) are le
 Comparison vs markup; generics/turbofish; nested closures; raw strings with hashes; char vs lifetime; nested comments; macros; `if`/`match`; qualified components; mismatched tags; void elements; duplicate props; deterministic client/SSR IDs; compile-pass and compile-fail fixtures.
 
 Full Rust parsing, macro expansion, arbitrary markup positions, fragments, spreads, and automatic ambiguity recovery are deferred.
+
+## 9. v0.2.0 development integration
+
+The compiler remains a deterministic `.rsx` to `.rs` transformation. The
+development server may invoke the compiler library or the `solarix-c` binary,
+but both paths MUST produce the same output for the same source, target,
+compiler version, and options.
+
+The development build MUST compile the same source generation for both
+`Target::Client` and `Target::Ssr`. Compiler diagnostics are forwarded to the
+development diagnostic protocol with their original file, span, code, and
+message. A compiler failure MUST stop publication of that build generation.
+
+The watcher and development server are not parser extensions. Development
+mode MUST NOT broaden markup entry positions, accept unsupported syntax, or
+turn compiler errors into browser runtime fallbacks.

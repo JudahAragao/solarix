@@ -413,7 +413,9 @@ The example must explicitly solve the difference between client `DomNode` and na
 
 ### 9.1 Is the target version confirmed?
 
-**Decision: YES — `0.1.0`.** All five crates and documentation are aligned to this version.
+**Decision: YES — `0.1.0` is the released runtime baseline.** The development
+workflow is specified separately as the `v0.2.0` contract on the dedicated
+development branch. Runtime crates remain `0.1.0` until the v0.2.0 gates pass.
 
 ### 9.2 Which features are explicitly deferred?
 
@@ -422,6 +424,29 @@ The example must explicitly solve the difference between client `DomNode` and na
 ### 9.3 What is required for release?
 
 **Decision:** All acceptance criteria and quality gates in `IMPLEMENTATION_PLAN.md` must pass. README examples must compile against the actual v0.1.0 grammar. No feature may be advertised as implemented solely because it appears in a design example.
+
+### 9.4 What does the v0.2.0 development workflow provide?
+
+**Decision:** The application development workflow coordinates `.rsx` client
+and SSR compilation, native server startup, WASM/`wasm-bindgen` asset
+generation, file watching, structured diagnostics, a browser error overlay,
+full reload, and root-scoped hot replacement. `cargo run` is the required
+scaffold entry point; `cargo solarix dev` may expose the same workflow as a
+standalone command.
+
+### 9.5 Does v0.2.0 preserve arbitrary application state during HMR?
+
+**Decision: NO.** Hot replacement disposes the old root and constructs a new
+one. Component identity, keyed item identity, private signals, and arbitrary
+props are not preserved. Only explicitly registered serializable development
+state may cross the replacement boundary.
+
+### 9.6 What happens when a rebuild fails?
+
+**Decision:** The last known-good generation remains active. The terminal and
+development-only browser overlay receive structured diagnostics. Partial
+assets are never published, and a failed generation cannot activate listeners,
+effects, or a partially hydrated root.
 
 ---
 

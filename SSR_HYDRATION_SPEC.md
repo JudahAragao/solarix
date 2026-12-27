@@ -52,3 +52,20 @@ listeners and effects are activated only when the complete render succeeds.
 ## 8. Tests
 
 Marker parity; escaping; safe JSON; deterministic output; successful hydration preserves node object identity; missing/duplicate/reordered/wrong-kind/extra nodes; state version mismatch; no listeners on failed validation; explicit remount; no duplicate DOM.
+
+## 9. v0.2.0 development reload
+
+The development server may request a new SSR/client generation after a source
+change. A successful generation MUST use one compiler version and one marker
+protocol for both outputs. A failed generation MUST leave the last known-good
+HTML/assets active and MUST report the structured diagnostic.
+
+When a browser receives a replacement generation, it MUST dispose the current
+root and then perform the normal mount or strict hydration transaction. It
+MUST NOT attach listeners or effects from the new generation before structural
+validation succeeds. Generation IDs prevent an older asynchronous build or
+browser event from replacing a newer one.
+
+Development reload and hot replacement do not change the hydration guarantee:
+the browser still adopts existing server nodes, never clones a second tree,
+and never silently repairs a mismatched subtree.

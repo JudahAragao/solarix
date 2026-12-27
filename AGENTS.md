@@ -1,7 +1,7 @@
 # AGENTS.md — Solarix
 
 **Project:** Solarix
-**Target contract:** v0.1.0
+**Target contract:** v0.2.0 development workflow, preserving the v0.1.0 runtime contract
 **Rust edition:** 2024
 **Targets:** WASM client + native Rust SSR
 **Document status:** normative rules for AI agents and automated contributors.
@@ -53,6 +53,7 @@ Read the corresponding specification before changing a subsystem:
 | Events and listener disposal | `EVENTS_SPEC.md` |
 | SSR, markers, state, and hydration | `SSR_HYDRATION_SPEC.md` |
 | Scopes, resources, and lifecycle | `MEMORY_LIFECYCLE_SPEC.md` |
+| Development server, watcher, reload, and HMR | `DEV_SERVER_SPEC.md` |
 
 If a specification is missing, incomplete, or contradictory, do not silently invent a rule. Identify the gap, describe the alternatives, and request a decision when it would change the public contract or an architectural guarantee.
 
@@ -374,6 +375,20 @@ The following items are explicitly out of scope. Do not introduce them for conve
 - Component re-execution as an update strategy.
 
 A future idea may be recorded as a proposal, but it must not enter the implementation without an explicit decision and contract update.
+
+### 11.1 v0.2.0 development tooling
+
+The v0.2.0 branch is authorized to implement the development workflow in
+`DEV_SERVER_SPEC.md`: a host-side `cargo run` development server, automatic
+client/SSR generation, WASM and `wasm-bindgen` assets, a file watcher,
+structured terminal/browser diagnostics, full reload, and root-scoped hot
+replacement.
+
+These features are development tooling and do not relax the v0.1.0 runtime
+invariants. In particular, hot replacement must dispose the old root before
+activating the new one, must not introduce a Virtual DOM or keyed
+reconciliation, and must not preserve arbitrary signals by inspecting private
+runtime state.
 
 ## 12. Mandatory workflow
 

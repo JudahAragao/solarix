@@ -715,6 +715,30 @@ The exact sharing strategy must avoid compiling a WASM-only `DomNode` component 
 - Generated output should not be hand-edited.
 - Workspace path dependencies are sufficient for the initial examples; crates.io publication is a release task only if the project owner elects to publish.
 
+### 11.4 v0.2.0 development workflow
+
+The v0.2.0 development workflow is specified in `DEV_SERVER_SPEC.md` and is
+implemented as host-side tooling around the existing compiler and runtimes.
+The required path is:
+
+```text
+.rsx → client/SSR Rust → native/WASM builds → wasm-bindgen → local HTTP server
+```
+
+The workflow must provide:
+
+- `cargo run` startup for the consumer development server;
+- automatic compilation of client and SSR outputs from one source generation;
+- a debounced watcher for `.rsx`, Rust, Cargo, build, and configuration files;
+- atomic publication of browser assets and suppression of stale builds;
+- structured terminal diagnostics and a browser error overlay;
+- full page reload as a reliable fallback;
+- root-scoped hot replacement with deterministic disposal;
+- explicit production exclusion for watcher, diagnostics, reload, and HMR.
+
+The workflow must not add a Virtual DOM, keyed reconciliation, implicit state
+serialization, or arbitrary component-level state preservation.
+
 ## 12. Testing and acceptance
 
 ### 12.1 Reactive unit tests
@@ -784,6 +808,7 @@ If a browser runner is unavailable in a local environment, CI must run the brows
 | M2 — Compiler | parser, validator, CLI, client/SSR codegen | Snapshot suite passes for all v0.1.0 syntax; unsupported syntax produces diagnostics |
 | M3 — SSR and hydration | `solarix-ssr`, state collector, marker protocol, Axum example | Server HTML hydrates existing nodes without duplication; event interaction works |
 | M4 — Examples and release | examples, docs, CI, crate metadata | All quality gates pass; docs and examples match this contract; tag `v0.1.0` |
+| M5 — Development workflow | host runner, watcher, assets, diagnostics, reload and root HMR | `DEV_SERVER_SPEC.md` tests pass; `cargo run` serves a working browser app and failed builds preserve the last known-good generation |
 
 Dates are intentionally omitted. Milestones are complete only when their exit criteria pass, not when a calendar estimate expires.
 
@@ -806,6 +831,19 @@ Dates are intentionally omitted. Milestones are complete only when their exit cr
 - [x] Local tests, clippy, and formatting gates pass.
 - [x] Apache-2.0 `LICENSE` is present and correct.
 - [x] Release notes document limitations.
+
+## 15. v0.2.0 development checklist
+
+- [ ] Development server starts from the consumer application with `cargo run`.
+- [ ] One `.rsx` source produces client and native SSR generations.
+- [ ] WASM and `wasm-bindgen` assets are published atomically.
+- [ ] File watcher debounces changes and rejects stale build publication.
+- [ ] Compiler and Rust diagnostics appear in the terminal and browser overlay.
+- [ ] Full reload works after a successful build.
+- [ ] Root hot replacement disposes the old root before activation.
+- [ ] Failed builds preserve the last known-good application.
+- [ ] Development endpoints and diagnostics are excluded from production.
+- [ ] The v0.2.0 release notes and migration guide match the tested behavior.
 
 ## 15. Decisions that must not be silently changed
 

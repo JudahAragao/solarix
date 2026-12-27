@@ -1,6 +1,6 @@
 # Implementation Contract Addendum
 
-**Version:** 0.1.0 · **Status:** Normative clarification to `IMPLEMENTATION_PLAN.md` and `IMPLEMENTATION_QUESTIONNAIRE.md`
+**Version:** 0.2.0 development contract · **Status:** Normative extension of the frozen v0.1.0 runtime contract
 
 ## 1. Conflicts resolved
 
@@ -80,3 +80,33 @@ activation.
 - Native panic cleanup and recoverable WASM construction-error cleanup are both tested; arbitrary WASM Rust panic recovery is not promised.
 
 Any MUST-level change requires updating the relevant spec, plan, questionnaire, examples, and tests in one change set.
+
+## 3. v0.2.0 development workflow
+
+The v0.2.0 branch adds a development workflow without changing the v0.1.0
+rendering architecture. `DEV_SERVER_SPEC.md` is normative for the host
+development process, watcher, browser diagnostics, reload, and root-level hot
+replacement.
+
+The following rules are fixed for v0.2.0:
+
+1. `cargo run` in the application scaffold starts a host-side development
+   server; it does not attempt to execute WASM as a native binary.
+2. The same `.rsx` source is compiled for native SSR and the WASM client by
+   the same compiler generation.
+3. A failed build never replaces the last known-good generation with partial
+   assets.
+4. Diagnostics are structured, source-located where possible, and visible in
+   both the terminal and a development-only browser overlay.
+5. Reload and hot replacement dispose the old root scope before activating the
+   new generation. No stale listener, effect, range, callback, or WASM bridge
+   may remain active.
+6. v0.2.0 hot replacement is root-scoped. It does not promise component
+   identity, keyed item identity, or automatic preservation of arbitrary
+   signals and props.
+7. Development endpoints and diagnostics are excluded from production builds
+   and bind to loopback by default.
+
+The package release remains `0.1.0` until the implementation, tests, and
+release gates for the new contract pass. A versioned `0.2.0-alpha` release is
+the first appropriate publication for the development workflow.

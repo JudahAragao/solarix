@@ -1,6 +1,6 @@
 # Solarix
 
-**Contract:** v0.1.0 · **Targets:** WASM client + native Rust SSR · **Edition:** Rust 2024
+**Released contract:** v0.1.0 · **Development contract:** v0.2.0 · **Targets:** WASM client + native Rust SSR · **Edition:** Rust 2024
 
 Solarix is a web UI library in Rust that compiles **`.rsx`** directly into the **real browser DOM** (via `wasm-bindgen` + `web-sys` in WebAssembly), without Virtual DOM. Its architecture is inspired by **SolidJS**: static HTML is cloned once via `<template>` and fine-grained reactivity (`create_signal` / `create_effect`) updates only the exact node that changed.
 
@@ -27,10 +27,16 @@ These documents resolve the operational contracts while preserving the establish
 | `EVENTS_SPEC.md` | Event options, propagation, cancellation, listener lifecycle |
 | `SSR_HYDRATION_SPEC.md` | SSR/client equivalence, markers, hydration, mismatch recovery |
 | `MEMORY_LIFECYCLE_SPEC.md` | Scope tree, resource ownership, teardown |
+| `DEV_SERVER_SPEC.md` | Development server, watcher, diagnostics, reload and HMR |
 
 Read in that order. MUST/MUST NOT are normative.
 
 These specs do not add fragments, keyed reconciliation, spread props, `rsx!`, streaming SSR, Suspense, routing, global state, or multithreaded execution.
+
+The v0.2.0 development contract adds a host-side workflow that coordinates
+`.rsx` compilation, native SSR, WASM/`wasm-bindgen` assets, a local HTTP
+server, file watching, browser diagnostics, reload, and root-scoped hot
+replacement. It does not change the runtime guarantees released in v0.1.0.
 
 ## License
 
