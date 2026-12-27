@@ -4,12 +4,15 @@ description = "Real DOM primitives for Solarix (template cloning, node navigatio
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
+repository = "https://github.com/JudahAragao/solarix"
+homepage = "https://github.com/JudahAragao/solarix"
+readme = "../../README.md"
 
 [lib]
 path = "src/lib.rs"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-solarix-reactivity = { path = "../solarix-reactivity" }
+solarix-reactivity = { version = "0.1.0", path = "../solarix-reactivity" }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = [

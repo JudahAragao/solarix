@@ -4,6 +4,9 @@ description = "Solarix SSR generator: HTML strings with hydration markers."
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
+repository = "https://github.com/JudahAragao/solarix"
+homepage = "https://github.com/JudahAragao/solarix"
+readme = "../../README.md"
 
 [lib]
 path = "src/lib.rs"
