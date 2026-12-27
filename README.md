@@ -1,8 +1,36 @@
 # Solarix
 
+**Contract:** v0.1.0 · **Targets:** WASM client + native Rust SSR · **Edition:** Rust 2024
+
 Solarix is a web UI library in Rust that compiles **`.rsx`** directly into the **real browser DOM** (via `wasm-bindgen` + `web-sys` in WebAssembly), without Virtual DOM. Its architecture is inspired by **SolidJS**: static HTML is cloned once via `<template>` and fine-grained reactivity (`create_signal` / `create_effect`) updates only the exact node that changed.
 
-100% semantic and SEO-friendly HTML. Works with CSS/Tailwind, screen readers and Google. SSR + natural hydration (the same `.rsx` generates HTML strings on the server via Axum; in the browser WASM only attaches effects to marked nodes).
+`.rsx` is Rust plus constrained JSX-like markup; `solarix-c` transpiles to `.rs`; `rustc` owns Rust typing and ownership.
+
+Semantic HTML is emitted for the supported subset. The same `.rsx` can be
+generated for native SSR and the WASM client; strict root validation and
+generated activation after hydration are implemented for components,
+one-shot children, dynamic text, direct events and non-keyed ranges.
+
+## Specifications
+
+These documents resolve the operational contracts while preserving the established architecture:
+
+| Document | Responsibility |
+|---|---|
+| `IMPLEMENTATION_CONTRACT_ADDENDUM.md` | Reconciles existing plan/questionnaire and fixes normative decisions |
+| `COMPILER_SPEC.md` | Rust/markup boundary, scanner, parser, AST, diagnostics, code generation |
+| `COMPONENT_MODEL_SPEC.md` | Components, props, moves, ownership, `Children` |
+| `REACTIVITY_SPEC.md` | Signals, effects, dependencies, borrow-safe notification |
+| `SCHEDULER_SPEC.md` | Queue, flush, batching, writes during flush |
+| `DOM_RUNTIME_SPEC.md` | Stable node references and slot binding |
+| `DYNAMIC_RANGES_AND_LISTS_SPEC.md` | Conditional/list replacement and cleanup |
+| `EVENTS_SPEC.md` | Event options, propagation, cancellation, listener lifecycle |
+| `SSR_HYDRATION_SPEC.md` | SSR/client equivalence, markers, hydration, mismatch recovery |
+| `MEMORY_LIFECYCLE_SPEC.md` | Scope tree, resource ownership, teardown |
+
+Read in that order. MUST/MUST NOT are normative.
+
+These specs do not add fragments, keyed reconciliation, spread props, `rsx!`, streaming SSR, Suspense, routing, global state, or multithreaded execution.
 
 ## License
 
@@ -10,16 +38,29 @@ Apache-2.0 (see `LICENSE`).
 
 ## Status
 
-Planning (pre-code). See `IMPLEMENTATION_PLAN.md` for the detailed milestone plan (M1–M4).
+M1 complete. `solarix-reactivity` implements signals, effects, memos, `untracked`, `batch`, explicit effect disposal, and the scheduler (native synchronous adapter and WASM microtask adapter). `solarix-dom` implements template cloning, checked node navigation, text/attribute mutation, direct event listeners with cleanup, owner scopes, strict marker validation and non-keyed dynamic ranges.
+
+M2 is operational for the counter vertical slice: the compiler output compiles
+for WASM and runs in headless Chrome; native SSR output also compiles and
+renders. M3 has a native SSR renderer, versioned explicit state collector,
+shared marker protocol, strict root hydration and generated Axum interaction
+tests using HTML emitted by the native server. Coverage includes components,
+`Children`, conditional/list ranges, typed controls and nested mismatch
+rejection. The compiler, runtime, range, SSR and hydration suites remain
+limited to the documented subset. See `IMPLEMENTATION_PLAN.md` and
+`RELEASE_NOTES.md` for the milestone plan and release limitations.
 
 ## Structure
 
 ```
-crates/solarix-reactivity  # signals, effects, memos (~150 lines, std only)
+crates/solarix-reactivity  # signals, effects, memos and scheduler (std only)
 crates/solarix-dom         # clone_template, DOM navigation, events (web-sys)
 crates/solarix-compiler    # CLI solarix-c: .rsx -> .rs (client + server)
 crates/solarix-ssr         # HTML string generation on the server
 crates/solarix             # meta-crate (re-exports)
+examples/counter-client    # generated WASM counter vertical slice
+examples/counter-ssr       # generated native SSR vertical slice
+examples/ssr-axum          # ui/server/client workspace layout
 ```
 
 ## Examples (`.rsx` input)
@@ -33,8 +74,8 @@ pub fn Counter() -> DomNode {
     return (
         <div class="box">
             <h1>Title</h1>
-            <p>Value: {count}</p>
-            <button onClick={move |_| set_count.update(|n| *n += 1)}>Add</button>
+            <p>Value: {count.get()}</p>
+            <button onClick={move |_event| set_count.update(|n| *n += 1)}>Add</button>
         </div>
     );
 }
@@ -43,6 +84,8 @@ pub fn Counter() -> DomNode {
 ### Text input with two-way binding
 
 ```rust
+use wasm_bindgen::JsCast;
+
 pub fn Input() -> DomNode {
     let (name, set_name) = create_signal(String::new());
 
@@ -51,9 +94,15 @@ pub fn Input() -> DomNode {
             <label>Name:</label>
             <input
                 value={name.get()}
-                onInput={move |event| set_name.set(event.target().value())}
+                onInput={move |event| {
+                    let target = event
+                        .target()
+                        .and_then(|node| node.dyn_into::<web_sys::HtmlInputElement>().ok())
+                        .expect("input event target");
+                    set_name.set(target.value());
+                }}
             />
-            <p>Hello, {name}</p>
+            <p>Hello, {name.get()}</p>
         </div>
     );
 }
@@ -103,7 +152,7 @@ pub fn Alert(props: AlertProps) -> DomNode {
             {if props.show {
                 <div class="alert">{props.message}</div>
             } else {
-                <div></div> // or an empty fragment when supported
+                <div></div>
             }}
         </div>
     );
@@ -112,7 +161,7 @@ pub fn Alert(props: AlertProps) -> DomNode {
 
 > Note: attributes like `value={...}`, `disabled={...}`, `class={...}` accept any Rust expression inside `{}`. Event handlers (`onClick`, `onInput`, etc.) capture signals with `move` so they outlive the component function.
 
-The compiler emits code that clones a `<template>`, navigates to the exact text node, wraps `{count}` in a `create_effect` and attaches the click directly to the real DOM button. The component runs exactly once; each click updates only that text node.
+The compiler emits code that clones a `<template>`, navigates to the exact text node, wraps `{count.get()}` in a `create_effect` and attaches the click directly to the real DOM button. The component runs exactly once; each click updates only that text node.
 
 ## Targets
 
