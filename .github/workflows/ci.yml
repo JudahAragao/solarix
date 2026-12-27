@@ -29,6 +29,8 @@ jobs:
           tool: wasm-pack
       - name: Browser runtime tests
         run: wasm-pack test --headless --chrome crates/solarix-dom
+      - name: Browser reactivity scheduler tests
+        run: wasm-pack test --headless --chrome crates/solarix-reactivity
       - name: Browser generated examples
         run: |
           wasm-pack test --headless --chrome examples/counter-client

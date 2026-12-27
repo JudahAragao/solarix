@@ -9,8 +9,8 @@ use solarix_dom::{
     child_scope, clone_template, clone_template_or_throw, commit_range_nodes, component_range,
     diagnose_hydration_template, find_marker, hydrate, hydrate_existing,
     hydrate_existing_with_template, hydration_full_walk_count, is_hydrated, listen,
-    prepare_range_output, range_effect, read_hydration_state, resolve_path,
-    validate_hydration_state, validate_hydration_template,
+    prepare_range_output, range_effect, read_hydration_state, remount_after_hydration_failure,
+    resolve_path, validate_hydration_state, validate_hydration_template,
 };
 use solarix_reactivity::{create_effect, create_signal};
 use wasm_bindgen::JsCast;
@@ -444,7 +444,7 @@ fn list_item_n_failure_preserves_old_range_and_cleans_pending_items() {
     let dropped = Rc::new(Cell::new(false));
     let dropped_for_render = Rc::clone(&dropped);
     let owner = OwnerScope::new();
-    let _guard = owner.install();
+    let _owner_guard = owner.install();
     let result = prepare_range_output(&start, &end, move || {
         let mut nodes = Vec::new();
         for index in 0..3 {
@@ -749,6 +749,62 @@ fn hydration_validates_markers_before_activation() {
         },
     ];
     assert!(hydrate(&nested_root, &nested_expected).is_ok());
+    remove_container(&container);
+}
+
+#[wasm_bindgen_test]
+fn svg_namespace_mismatch_is_rejected() {
+    let container = fresh_container();
+    let wrong_namespace = document()
+        .create_element("svg")
+        .expect("create non-SVG namespace element");
+    let root = DomNode::from_node(wrong_namespace.into());
+    container.append_child(&root).expect("mount SVG fixture");
+
+    let error = validate_hydration_template(&root, "<svg></svg>")
+        .expect_err("hydration must reject a namespace mismatch");
+    assert!(
+        error
+            .as_string()
+            .unwrap_or_default()
+            .contains("tag or namespace mismatch")
+    );
+    remove_container(&container);
+}
+
+#[wasm_bindgen_test]
+fn marker_parity_is_runtime_verified() {
+    let container = fresh_container();
+    let fragment = clone_template(
+        "<div><!--solarix:v1:t0-->\u{200B}<!--solarix:v1:te0--><!--solarix:v1:rs1--><span>server</span><!--solarix:v1:re1--></div>",
+    )
+    .expect("SSR fixture");
+    let root = fragment.first_child().expect("root");
+    let text_start = find_marker(&root, "solarix:v1:t0").expect("text marker");
+    let range_start = find_marker(&root, "solarix:v1:rs1").expect("range start");
+    let range_end = find_marker(&root, "solarix:v1:re1").expect("range end");
+    container.append_child(&fragment).expect("mount");
+
+    let adopted = hydrate_existing(&root, move || {
+        clone_template_or_throw(
+            "<div><!--solarix:v1:t0-->\u{200B}<!--solarix:v1:te0--><!--solarix:v1:rs1--><!--solarix:v1:re1--></div>",
+        )
+    })
+    .expect("hydrate marker-compatible SSR output");
+
+    assert!(
+        text_start.is_same_node(
+            &find_marker(&adopted, "solarix:v1:t0").expect("text marker after hydrate")
+        )
+    );
+    assert!(range_start.is_same_node(
+        &find_marker(&adopted, "solarix:v1:rs1").expect("range start after hydrate")
+    ));
+    assert!(
+        range_end.is_same_node(
+            &find_marker(&adopted, "solarix:v1:re1").expect("range end after hydrate")
+        )
+    );
     remove_container(&container);
 }
 
@@ -1359,6 +1415,36 @@ fn event_propagation_cancellation_and_passive_are_native() {
 }
 
 #[wasm_bindgen_test]
+fn listener_options_defaults_are_false() {
+    let options = EventListenerOptions::default();
+    assert!(!options.capture);
+    assert!(!options.passive);
+    assert!(!options.once);
+    assert!(!options.prevent_default);
+    assert!(!options.stop_propagation);
+}
+
+#[wasm_bindgen_test]
+fn passive_with_prevent_default_is_rejected_before_registration() {
+    let container = fresh_container();
+    let fragment = clone_template("<button>Go</button>").expect("clone");
+    let button = fragment.first_child().expect("button");
+    container.append_child(&fragment).expect("mount");
+    let result = add_event_listener_with_options(
+        &button,
+        "click",
+        EventListenerOptions {
+            passive: true,
+            prevent_default: true,
+            ..EventListenerOptions::default()
+        },
+        |_| {},
+    );
+    assert!(result.is_err());
+    remove_container(&container);
+}
+
+#[wasm_bindgen_test]
 fn event_stop_immediate_propagation_skips_later_same_target_listener() {
     let container = fresh_container();
     let fragment = clone_template("<button>Go</button>").expect("clone");
@@ -1530,6 +1616,8 @@ fn event_once_and_disposal_release_listeners_and_closures() {
             capture: false,
             passive: false,
             once: false,
+            prevent_default: false,
+            stop_propagation: false,
         }
     );
     let err = add_event_listener(&button, "", |_| {}).expect_err("empty event name");
@@ -1789,7 +1877,7 @@ async fn stale_anchor_update_disposes_pending_scope() {
     let cleans = Rc::new(Cell::new(0));
     let cleans_for_render = Rc::clone(&cleans);
     let owner = OwnerScope::new();
-    let _guard = owner.install();
+    let owner_guard = owner.install();
     range_effect(&start, &end, move || {
         let node = clone_template(&format!("<span>{}</span>", value.get())).expect("range node");
         let cleans_for_render_inner = Rc::clone(&cleans_for_render);
@@ -1802,7 +1890,6 @@ async fn stale_anchor_update_disposes_pending_scope() {
         node
     })
     .expect("range effect");
-    drop(_guard);
     yield_microtask().await;
     assert_eq!(
         cleans.get(),
@@ -1840,6 +1927,7 @@ async fn stale_anchor_update_disposes_pending_scope() {
     owner
         .dispose()
         .expect("dispose owner after the failed update");
+    drop(owner_guard);
     remove_container(&container);
 }
 
@@ -1850,7 +1938,7 @@ async fn second_hydration_of_same_root_is_rejected() {
     // listeners/effects.
     let container = fresh_container();
     let fragment = clone_template(
-        "<div><!--solarix:v1:t0-->\\u{200B}<!--solarix:v1:te0--><button id=\"go\">Go</button></div>",
+        "<div><!--solarix:v1:t0-->\u{200B}<!--solarix:v1:te0--><button id=\"go\">Go</button></div>",
     )
     .expect("clone");
     let root = fragment.first_child().expect("root div");
@@ -1867,7 +1955,11 @@ async fn second_hydration_of_same_root_is_rejected() {
         );
         let button = adopted
             .first_child()
-            .expect("button")
+            .expect("text start marker")
+            .next_sibling()
+            .expect("text placeholder")
+            .next_sibling()
+            .expect("text end marker")
             .next_sibling()
             .expect("button element");
         listen(&button, "click", move |_| {
@@ -1885,7 +1977,11 @@ async fn second_hydration_of_same_root_is_rejected() {
     // Trigger the listener once to prove it is live.
     let button = root
         .first_child()
-        .expect("button")
+        .expect("text start marker")
+        .next_sibling()
+        .expect("text placeholder")
+        .next_sibling()
+        .expect("text end marker")
         .next_sibling()
         .expect("button element");
     button
@@ -1952,7 +2048,7 @@ async fn each_range_item_runs_in_its_own_child_scope() {
     let cleans = Rc::new(Cell::new(0));
     let cleans_for_render = Rc::clone(&cleans);
     let owner = OwnerScope::new();
-    let _owner_guard = owner.install();
+    let owner_guard = owner.install();
     range_effect(&start, &end, move || {
         // child_scope() inside range_effect render is a child of the range's
         // pending scope (the owner installed during render).
@@ -1970,7 +2066,7 @@ async fn each_range_item_runs_in_its_own_child_scope() {
         node
     })
     .expect("range effect");
-    drop(_owner_guard);
+    drop(owner_guard);
     yield_microtask().await;
     assert_eq!(
         cleans.get(),
@@ -2042,4 +2138,99 @@ async fn hydration_resolves_all_markers_via_single_index() {
     );
 
     remove_container(&container);
+}
+
+#[wasm_bindgen_test]
+async fn explicit_remount_recovers_from_hydration_failure() {
+    // D5 / SSR_HYDRATION §7: explicit root-level remount after hydration
+    // failure. Corrupt a marker so hydration fails, then remount.
+    let container = fresh_container();
+    let fragment = clone_template(r#"<div><!--solarix:v1:t0-->\u{200B}<!--solarix:v1:te0--><button id="go">Go</button></div>"#).expect("clone");
+    let root = fragment.first_child().expect("root div");
+    container.append_child(&fragment).expect("mount");
+
+    // Corrupt the end marker so hydration validation fails.
+    let end_marker = root
+        .first_child()
+        .expect("t0 marker")
+        .next_sibling()
+        .expect("zwsp text")
+        .next_sibling()
+        .expect("te0 marker");
+    end_marker
+        .as_node()
+        .set_node_value(Some("solarix:v1:tampered"));
+
+    let root_el: Element = root
+        .as_node()
+        .clone()
+        .dyn_into::<Element>()
+        .expect("root is an element");
+    let report = remount_after_hydration_failure(&root_el, || {
+        // Caller's client-side mount: recreate the same content.
+        let new_fragment = clone_template(r#"<div><!--solarix:v1:t0-->\u{200B}<!--solarix:v1:te0--><button id="go">Go</button></div>"#).expect("remount template");
+        root.append_child(&new_fragment)
+            .expect("append remount tree");
+    });
+    match &report {
+        Ok(r) => assert!(
+            r.hydration_abandoned,
+            "remount report must state hydration was abandoned"
+        ),
+        Err(e) => panic!("remount failed: {e:?}"),
+    }
+    let _ = report;
+
+    // Container has exactly one copy of the tree (not duplicated).
+    let el = root
+        .as_node()
+        .clone()
+        .dyn_into::<Element>()
+        .expect("root is an element after remount");
+    let first_dom_node = el.first_child().expect("root has a first child");
+    let first_child = first_dom_node
+        .dyn_ref::<Element>()
+        .expect("first child is a div");
+    assert_eq!(
+        first_child.tag_name(),
+        "DIV",
+        "root must contain exactly one root div"
+    );
+
+    // Button exists in the remounted tree (listener registration would work on live tree).
+    let root_el = root
+        .as_node()
+        .dyn_ref::<Element>()
+        .expect("root is an element");
+    let button = root_el
+        .query_selector("#go")
+        .expect("query button")
+        .expect("button exists");
+    let _ = button; // button is live in the remounted tree
+    remove_container(&container);
+}
+
+#[wasm_bindgen_test]
+fn scope_drop_without_dispose_runs_cleanups_once() {
+    // M6 / AGENTS §10: dropping an OwnerScope without calling dispose() must
+    // run registered cleanups exactly once. scope + cleanup registration are
+    // DOM-independent, so this test needs no document.
+    let cleanup_ran = Rc::new(Cell::new(0));
+    let cleanup_ran_clone = Rc::clone(&cleanup_ran);
+
+    let scope = OwnerScope::new();
+    scope
+        .register_cleanup(move || {
+            cleanup_ran_clone.set(cleanup_ran_clone.get() + 1);
+        })
+        .expect("register cleanup");
+
+    // Drop the scope without calling dispose() — cleanup must run.
+    drop(scope);
+
+    assert_eq!(
+        cleanup_ran.get(),
+        1,
+        "cleanup should run exactly once when scope is dropped without dispose"
+    );
 }

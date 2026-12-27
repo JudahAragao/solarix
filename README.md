@@ -74,8 +74,8 @@ pub fn Counter() -> DomNode {
     return (
         <div class="box">
             <h1>Title</h1>
-            <p>Value: {count}</p>
-            <button onClick={move |_| set_count.update(|n| *n += 1)}>Add</button>
+            <p>Value: {count.get()}</p>
+            <button onClick={move |_event| set_count.update(|n| *n += 1)}>Add</button>
         </div>
     );
 }
@@ -84,6 +84,8 @@ pub fn Counter() -> DomNode {
 ### Text input with two-way binding
 
 ```rust
+use wasm_bindgen::JsCast;
+
 pub fn Input() -> DomNode {
     let (name, set_name) = create_signal(String::new());
 
@@ -92,9 +94,15 @@ pub fn Input() -> DomNode {
             <label>Name:</label>
             <input
                 value={name.get()}
-                onInput={move |event| set_name.set(event.target().value())}
+                onInput={move |event| {
+                    let target = event
+                        .target()
+                        .and_then(|node| node.dyn_into::<web_sys::HtmlInputElement>().ok())
+                        .expect("input event target");
+                    set_name.set(target.value());
+                }}
             />
-            <p>Hello, {name}</p>
+            <p>Hello, {name.get()}</p>
         </div>
     );
 }
@@ -153,7 +161,7 @@ pub fn Alert(props: AlertProps) -> DomNode {
 
 > Note: attributes like `value={...}`, `disabled={...}`, `class={...}` accept any Rust expression inside `{}`. Event handlers (`onClick`, `onInput`, etc.) capture signals with `move` so they outlive the component function.
 
-The compiler emits code that clones a `<template>`, navigates to the exact text node, wraps `{count}` in a `create_effect` and attaches the click directly to the real DOM button. The component runs exactly once; each click updates only that text node.
+The compiler emits code that clones a `<template>`, navigates to the exact text node, wraps `{count.get()}` in a `create_effect` and attaches the click directly to the real DOM button. The component runs exactly once; each click updates only that text node.
 
 ## Targets
 

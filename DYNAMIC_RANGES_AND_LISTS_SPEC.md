@@ -18,7 +18,7 @@ Each dynamic slot has stable start/end anchors under one parent. `RangeHandle` o
 6. Attach new scope to the range.
 7. On preparation failure, dispose pending scope and leave old content intact.
 
-Anchors are never removed during replacement. Never clear the parent or rediscover the range using a stale child index. If commit fails after old content removal, report a failed update; do not claim success.
+Anchors are never removed during replacement. Never clear the parent or rediscover the range using a stale child index. If commit fails after old content removal, restore the previously removed nodes in their original order, dispose the pending scope, and report a failed update; never claim success.
 
 ## 4. Conditionals
 

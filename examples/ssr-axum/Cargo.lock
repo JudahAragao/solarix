@@ -482,6 +482,7 @@ name = "solarix-example-client"
 version = "0.1.0"
 dependencies = [
  "js-sys",
+ "solarix-compiler",
  "solarix-dom",
  "solarix-example-server",
  "solarix-example-ui",

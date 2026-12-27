@@ -243,10 +243,12 @@ dependencies = [
 name = "solarix-example-todo-client"
 version = "0.1.0"
 dependencies = [
+ "js-sys",
  "solarix-compiler",
  "solarix-dom",
  "solarix-reactivity",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "web-sys",
 ]

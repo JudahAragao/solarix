@@ -2,8 +2,7 @@
 
 use solarix_dom::DomNode;
 
-const PAGE_TEMPLATE: &str =
-    "<main><h1>Solarix</h1><!--solarix:v1:rs0--><!--solarix:v1:re0--><p><!--solarix:v1:t1-->\u{200b}<!--solarix:v1:te1--></p><!--solarix:v1:rs2--><!--solarix:v1:re2--><button>Add</button></main>";
+const PAGE_TEMPLATE: &str = include_str!(concat!(env!("OUT_DIR"), "/page_template.html"));
 
 pub const SSR_PAGE_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/ssr_page.html"));
 

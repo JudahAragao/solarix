@@ -548,6 +548,7 @@ pub fn handle_result(result: Result<(), JsValue>) {
     }
 }
 
+#[allow(dead_code)]
 struct HydrationActivationFailure(String);
 
 fn walk_nodes(root: &Node, visit: &mut impl FnMut(&Node) -> bool) -> bool {
@@ -579,6 +580,7 @@ pub fn find_marker(root: &DomNode, marker: &str) -> Result<DomNode, JsValue> {
     }
     // Fallback: full-tree walk (only when no index is active, e.g. outside
     // hydration). Count it so tests can assert zero full walks during hydration.
+    HYDRATION_FULL_WALKS.with(|c| *c.borrow_mut() += 1);
     let roots = if root.is_adopted() {
         hydration_current_nodes()
     } else {
@@ -625,7 +627,6 @@ pub fn find_marker(root: &DomNode, marker: &str) -> Result<DomNode, JsValue> {
             }
         }
     }
-    HYDRATION_FULL_WALKS.with(|c| *c.borrow_mut() += 1);
     Err(dom_error(format!("missing hydration marker `{marker}`")))
 }
 
@@ -1033,14 +1034,23 @@ where
             "hydration root must be an existing element or node",
         ));
     }
+    // Reset ALL stale hydration state so this call starts from a clean
+    // slate, even if a previous hydration attempt left state behind (e.g.
+    // due to a panic or early return). This prevents test-to-test
+    // contamination.
+    HYDRATION_ROOT.with(|slot| slot.borrow_mut().take());
+    HYDRATION_CONSUMED.with(|consumed| consumed.set(false));
+    HYDRATION_TARGETS.with(|targets| targets.borrow_mut().clear());
+    HYDRATION_FAILURE.with(|failure| failure.borrow_mut().take());
+    HYDRATION_MARKER_INDEX
+        .with(|index| *index.borrow_mut() = Some(std::collections::HashMap::new()));
     // M1: a root that is already hydrated cannot be hydrated again — the mark
     // is set only after a fully successful activation and is never cleared.
-    if root.is_element() {
-        if let Ok(el) = root.require_element("checking hydration mark") {
-            if el.get_attribute("data-solarix-hydrated").as_deref() == Some("solarix:v1") {
-                return Err(dom_error("hydration root already hydrated"));
-            }
-        }
+    if root.is_element()
+        && let Ok(el) = root.require_element("checking hydration mark")
+        && el.get_attribute("data-solarix-hydrated").as_deref() == Some("solarix:v1")
+    {
+        return Err(dom_error("hydration root already hydrated"));
     }
     HYDRATION_ROOT.with(|slot| {
         if slot.borrow().is_some() {
@@ -1049,11 +1059,6 @@ where
         *slot.borrow_mut() = Some(root.clone());
         Ok(())
     })?;
-    HYDRATION_CONSUMED.with(|consumed| consumed.set(false));
-    HYDRATION_TARGETS.with(|targets| targets.borrow_mut().clear());
-    HYDRATION_FAILURE.with(|failure| failure.borrow_mut().take());
-    HYDRATION_MARKER_INDEX
-        .with(|index| *index.borrow_mut() = Some(std::collections::HashMap::new()));
     let owner = OwnerScope::new();
     let owner_guard = owner.install();
     let result = catch_unwind(AssertUnwindSafe(render));
@@ -1065,10 +1070,14 @@ where
             Ok(result) => result,
             Err(payload) => {
                 let _ = owner.dispose();
+                #[cfg(target_arch = "wasm32")]
+                resume_unwind(payload);
+                #[cfg(not(target_arch = "wasm32"))]
                 let message = payload
                     .downcast_ref::<HydrationActivationFailure>()
                     .map(|failure| failure.0.as_str())
                     .unwrap_or("hydration activation panicked");
+                #[cfg(not(target_arch = "wasm32"))]
                 Err(dom_error(message))
             }
         }
@@ -1114,12 +1123,20 @@ where
             ))
         }
         Err(payload) => {
-            let message = payload
-                .downcast_ref::<HydrationActivationFailure>()
-                .map(|failure| failure.0.as_str())
-                .unwrap_or("hydration activation panicked");
-            let _ = owner.dispose();
-            Err(dom_error(message))
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = owner.dispose();
+                resume_unwind(payload);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let message = payload
+                    .downcast_ref::<HydrationActivationFailure>()
+                    .map(|failure| failure.0.as_str())
+                    .unwrap_or("hydration activation panicked");
+                let _ = owner.dispose();
+                Err(dom_error(message))
+            }
         }
     }
 }
@@ -1133,6 +1150,49 @@ pub fn is_hydrated(node: &Node) -> bool {
         .and_then(|el| el.get_attribute("data-solarix-hydrated"))
         .as_deref()
         .is_some_and(|value| value == "solarix:v1")
+}
+
+/// Report of a root-level remount after hydration failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RemountReport {
+    /// Always `true` on success: hydration was abandoned and the root was
+    /// client-mounted instead.
+    pub hydration_abandoned: bool,
+}
+
+/// Explicit root-level remount recovery after a failed hydration (SSR_HYDRATION §7).
+///
+/// Verifies the container is not already hydrated (rejects if the mark is
+/// present), clears ONLY the container's contents, runs `mount` exactly once,
+/// and reports that hydration was abandoned. No silent patching of subtrees.
+pub fn remount_after_hydration_failure(
+    container: &web_sys::Element,
+    mount: impl FnOnce(),
+) -> Result<RemountReport, JsValue> {
+    // Reject if the root is already hydrated — remount is only for failed
+    // hydration, not for re-mounting a healthy hydrated root.
+    if is_hydrated(&Node::from(container.clone())) {
+        return Err(dom_error("cannot remount an already hydrated root"));
+    }
+    // Reset any stale hydration state left by a failed hydration attempt so
+    // subsequent operations start from a clean slate.
+    HYDRATION_ROOT.with(|slot| slot.borrow_mut().take());
+    HYDRATION_CONSUMED.with(|flag| flag.set(false));
+    HYDRATION_TARGETS.with(|targets| targets.borrow_mut().clear());
+    HYDRATION_FAILURE.with(|failure| failure.borrow_mut().take());
+    HYDRATION_MARKER_INDEX.with(|index| *index.borrow_mut() = None);
+    // Dispose any partial hydration resources owned by this container's root.
+    // (OwnerScope disposal is handled by the failed hydrate_existing path;
+    // here we only clear the DOM and run the caller's mount.)
+    while let Some(child) = container.first_child() {
+        container
+            .remove_child(&child)
+            .map_err(|error| dom_error(format!("remount clear failed: {error:?}")))?;
+    }
+    mount();
+    Ok(RemountReport {
+        hydration_abandoned: true,
+    })
 }
 
 /// Validates the generated static template against an existing SSR root
@@ -2040,13 +2100,14 @@ where
             .take()
             .and_then(|scope| scope.upgrade())
             .map(OwnerScope)
-            && let Err(error) = old_scope.dispose()
+            && let Err(_error) = old_scope.dispose()
         {
             let _ = pending_scope.dispose();
             return;
         }
         let old_nodes = between;
-        if let Err(error) = commit_range_nodes(&range.parent, &range.end, &old_nodes, pending_nodes)
+        if let Err(_error) =
+            commit_range_nodes(&range.parent, &range.end, &old_nodes, pending_nodes)
         {
             let _ = pending_scope.dispose();
             return;
@@ -2086,6 +2147,10 @@ pub struct EventListenerOptions {
     pub passive: bool,
     /// The browser removes the listener after its first invocation.
     pub once: bool,
+    /// Whether the handler is allowed to call `prevent_default`.
+    pub prevent_default: bool,
+    /// Whether the handler is configured to stop propagation.
+    pub stop_propagation: bool,
 }
 
 type EventClosure = Closure<dyn FnMut(Event)>;
@@ -2212,6 +2277,9 @@ where
     if event.is_empty() {
         return Err(dom_error("event name must not be empty"));
     }
+    if options.passive && options.prevent_default {
+        return Err(dom_error("passive listeners cannot use prevent_default"));
+    }
     let target = event_target(element)?;
     let fired_once = Rc::new(Cell::new(false));
     let disposed = Rc::new(Cell::new(false));
@@ -2308,6 +2376,39 @@ struct ScopeInner {
     listeners: Vec<EventListenerHandle>,
     deferred_listeners: Vec<DeferredListener>,
     cleanups: Vec<Box<dyn FnOnce()>>,
+}
+
+impl Drop for ScopeInner {
+    fn drop(&mut self) {
+        // AGENTS §10: if disposal never ran (construction panic, handle dropped
+        // without dispose), release every resource registered in the scope.
+        // Explicit dispose() marks the scope first, so this path is idempotent.
+        if self.disposed {
+            return;
+        }
+        self.disposed = true;
+        let children = std::mem::take(&mut self.children);
+        let listeners = std::mem::take(&mut self.listeners);
+        let effects = std::mem::take(&mut self.effects);
+        let hydration_effects = std::mem::take(&mut self.hydration_effects);
+        let deferred_listeners = std::mem::take(&mut self.deferred_listeners);
+        let cleanups = std::mem::take(&mut self.cleanups);
+
+        for child in children {
+            let _ = catch_unwind(AssertUnwindSafe(|| child.dispose()));
+        }
+        for listener in listeners {
+            let _ = catch_unwind(AssertUnwindSafe(|| listener.dispose()));
+        }
+        for effect in effects {
+            let _ = catch_unwind(AssertUnwindSafe(|| effect.dispose()));
+        }
+        for effect in hydration_effects {
+            let _ = catch_unwind(AssertUnwindSafe(|| effect.dispose()));
+        }
+        drop(deferred_listeners);
+        let _ = run_cleanups(cleanups);
+    }
 }
 
 thread_local! {
@@ -2593,19 +2694,44 @@ impl OwnerScope {
             }
         }
         drop(deferred_listeners);
-        for cleanup in cleanups {
-            if let Err(payload) = catch_unwind(AssertUnwindSafe(cleanup)) {
-                record(
-                    Err(ScopeDisposeError::CleanupPanicked(payload)),
-                    &mut first_error,
-                );
-            }
+        if let Some(error) = run_cleanups(cleanups)
+            && first_error.is_none()
+        {
+            first_error = Some(error);
         }
 
         match first_error {
             Some(error) => Err(error),
             None => Ok(()),
         }
+    }
+}
+
+/// Runs every cleanup callback, recording the first failure (if any) but
+/// always attempting the remaining cleanups. Used both by [`OwnerScope::dispose`]
+/// and by [`ScopeInner::drop`] so that cleanups run exactly once regardless of
+/// how disposal is triggered.
+fn run_cleanups(cleanups: Vec<Box<dyn FnOnce()>>) -> Option<ScopeDisposeError> {
+    let mut first_error: Option<ScopeDisposeError> = None;
+    for cleanup in cleanups {
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(cleanup)) {
+            record_cleanup_error(
+                Err(ScopeDisposeError::CleanupPanicked(payload)),
+                &mut first_error,
+            );
+        }
+    }
+    first_error
+}
+
+fn record_cleanup_error(
+    result: Result<(), ScopeDisposeError>,
+    first_error: &mut Option<ScopeDisposeError>,
+) {
+    if let Err(error) = result
+        && first_error.is_none()
+    {
+        *first_error = Some(error);
     }
 }
 

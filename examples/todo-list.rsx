@@ -8,13 +8,13 @@ pub struct Todo {
 }
 
 pub struct TodoListProps {
-    pub items: Rc<Vec<Todo>>,
+    pub items: solarix_reactivity::ReadSignal<Rc<Vec<Todo>>>,
 }
 
 #[allow(non_snake_case)]
 pub fn TodoList(props: TodoListProps) -> DomNode {
     <ul>
-        {props.items.as_ref().clone().into_iter().map(move |item| {
+        {props.items.get().as_ref().clone().into_iter().map(move |item| {
             let class = if item.completed { "done" } else { "" };
             let text = Rc::new(item.text);
             <li class={class}>{text.as_str()}</li>

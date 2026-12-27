@@ -41,6 +41,7 @@ fn dynamic_text_markers_match_on_client_and_ssr() {
 pub fn Counter() -> DomNode {
     <p>Value: {count}</p>
 }
+
 "#;
     let client = client(source);
     assert!(client.contains("<p>Value: <!--solarix:v1:t0-->"));
@@ -55,6 +56,46 @@ pub fn Counter() -> DomNode {
     assert!(ssr.contains(r#"__solarix_html.push_str("<!--solarix:v1:t0-->");"#));
     assert!(ssr.contains("let __solarix_value_0 = ::std::format!(\"{}\", count);"));
     assert!(ssr.contains("::solarix_ssr::escape_text(&__solarix_value_0)"));
+}
+
+#[test]
+fn client_and_ssr_ids_match_on_rich_input() {
+    let source = r#"
+pub fn App(props: AppProps) -> DomNode {
+    <main>
+        <Card><p>{props.title}</p></Card>
+        {if props.show {
+            <ul>{props.items.iter().map(|item| <li>{item}</li>)}</ul>
+        } else {
+            <p>empty</p>
+        }}
+    </main>
+}
+"#;
+
+    fn marker_set(output: &str) -> Vec<String> {
+        let mut sequence = Vec::new();
+        let mut cursor = 0;
+        while let Some(offset) = output[cursor..].find("<!--solarix:v1:") {
+            let start = cursor + offset;
+            let Some(end_offset) = output[start..].find("-->") else {
+                break;
+            };
+            let end = start + end_offset;
+            let marker = output[start..end].to_owned();
+            if !sequence.iter().any(|existing| existing == &marker) {
+                sequence.push(marker);
+            }
+            cursor = end + 3;
+        }
+        sequence.sort();
+        sequence
+    }
+
+    let client_ids = marker_set(&client(source));
+    let ssr_ids = marker_set(&ssr(source));
+    assert_eq!(client_ids, ssr_ids, "client/SSR marker traversal diverged");
+    assert!(!client_ids.is_empty());
 }
 
 #[test]
@@ -590,6 +631,84 @@ fn rustc_rejects_unknown_prop_field() {
 }
 
 #[test]
+fn compile_pass_fixtures_cover_client_and_ssr_targets() {
+    let directory =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pass_ssr");
+    let mut fixtures = std::fs::read_dir(directory)
+        .expect("pass fixture directory")
+        .map(|entry| entry.expect("fixture entry").path())
+        .collect::<Vec<_>>();
+    fixtures.sort();
+    assert!(!fixtures.is_empty());
+    for fixture in fixtures {
+        let source = std::fs::read_to_string(&fixture).expect("pass fixture");
+        for target in [Target::Client, Target::Ssr] {
+            compile(&source, fixture.to_str().unwrap(), target).unwrap_or_else(|diagnostics| {
+                panic!(
+                    "{} {:?} diagnostics: {diagnostics:?}",
+                    fixture.display(),
+                    target
+                )
+            });
+        }
+    }
+}
+
+#[test]
+fn client_pass_fixtures_compile_with_real_rustc_and_dependencies() {
+    let directory =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pass_client");
+    let mut fixtures = std::fs::read_dir(&directory)
+        .expect("client pass fixture directory")
+        .map(|entry| entry.expect("fixture entry").path())
+        .collect::<Vec<_>>();
+    fixtures.sort();
+    assert!(!fixtures.is_empty());
+
+    let temp = std::env::temp_dir().join(format!("solarix-client-pass-{}", std::process::id()));
+    std::fs::create_dir_all(&temp).expect("temporary Cargo project");
+    let dom_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../solarix-dom");
+    let reactivity_path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../solarix-reactivity");
+    std::fs::write(
+        temp.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"solarix-client-pass-fixture\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[lib]\npath = \"fixture.rs\"\n[dependencies]\nsolarix-dom = {{ path = \"{}\" }}\nsolarix-reactivity = {{ path = \"{}\" }}\n",
+            dom_path.display(),
+            reactivity_path.display()
+        ),
+    )
+    .expect("write fixture manifest");
+
+    for fixture in fixtures {
+        let source = std::fs::read_to_string(&fixture).expect("client fixture");
+        let generated = compile(&source, fixture.to_str().unwrap(), Target::Client)
+            .unwrap_or_else(|diagnostics| panic!("{}: {diagnostics:?}", fixture.display()));
+        std::fs::write(temp.join("fixture.rs"), generated).expect("write generated fixture");
+        let target_dir = temp.join("target");
+        let output = std::process::Command::new("cargo")
+            .args([
+                "check",
+                "--offline",
+                "--target",
+                "wasm32-unknown-unknown",
+                "--manifest-path",
+            ])
+            .arg(temp.join("Cargo.toml"))
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .output()
+            .expect("run rustc through cargo");
+        assert!(
+            output.status.success(),
+            "client fixture {} failed real rustc:\n{}",
+            fixture.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let _ = std::fs::remove_dir_all(temp);
+}
+
+#[test]
 fn static_path_counts_text_slot_as_three_physical_nodes() {
     let source = r#"
 pub fn View() -> DomNode {
@@ -930,7 +1049,6 @@ pub fn View() -> DomNode {
     let errors = compile(source, "test.rsx", Target::Client).unwrap_err();
     let text = format!("{}", errors[0]);
     let lines: Vec<&str> = text.lines().collect();
-    // First line: file:line:col: error[CODE]: msg
     assert!(
         lines[0].starts_with("test.rsx:3:"),
         "first line must be file:line:col: {lines:?}"
@@ -939,17 +1057,74 @@ pub fn View() -> DomNode {
         lines[0].contains("error[E-MISMATCHED_TAG]"),
         "first line must contain the error code: {lines:?}"
     );
-    // Following lines: source excerpt + caret
     assert!(
         lines.len() >= 2,
-        "diagnostic must include source excerpt lines: {lines:?}"
+        "diagnostic must include source excerpt: {lines:?}"
     );
-    assert!(
-        lines.iter().any(|l| l.contains("<span>")),
-        "excerpt must show the offending source line: {lines:?}"
+    assert!(lines.iter().any(|line| line.contains("<span>")));
+    assert!(lines.iter().any(|line| line.contains('^')));
+}
+
+#[test]
+fn c_string_literal_stays_inert_in_scanner() {
+    let source = r#"
+pub fn View() -> DomNode {
+    let value = c"not { markup }";
+    <p>{value}</p>
+}
+"#;
+    let output = client(source);
+    assert!(output.contains(r#"c"not { markup }""#));
+}
+
+#[test]
+fn expression_start_whitelist_matches_spec() {
+    let source = r#"
+pub fn View() -> DomNode {
+    return <div id="return"/>;
+    let _a = (<div id="paren"/>);
+    let _b = [<div id="bracket"/>];
+    let _c = { <div id="block"/> };
+    let _d = true;
+    let _e = if true { <div id="if"/> } else { <span id="else"/> };
+    let _f = |_: ()| <div id="pipe"/>;
+    let _g = match () { () => <div id="arrow"/> };
+    <section><div id="semicolon"/></section>;
+    let _tuple = (true, <div id="comma"/>);
+}
+"#;
+    let output = client(source);
+    for id in [
+        "return",
+        "paren",
+        "bracket",
+        "block",
+        "if",
+        "else",
+        "pipe",
+        "arrow",
+        "semicolon",
+        "comma",
+    ] {
+        assert!(
+            output.contains(id),
+            "whitelist position did not compile: {id}"
+        );
+    }
+}
+
+#[test]
+fn unterminated_diagnostic_codes_are_specific() {
+    assert_eq!(
+        error_code("pub fn View() -> DomNode { <div title=\"broken> </div> }"),
+        "E-UNTERMINATED_ATTR"
     );
-    assert!(
-        lines.iter().any(|l| l.contains('^')),
-        "excerpt must include a caret under the span: {lines:?}"
+    assert_eq!(
+        error_code("pub fn View() -> DomNode { <div #bad></div> }"),
+        "E-INVALID_ATTR"
+    );
+    assert_eq!(
+        error_code("pub fn View() -> DomNode { /* unterminated <div/>"),
+        "E-UNTERMINATED_COMMENT"
     );
 }

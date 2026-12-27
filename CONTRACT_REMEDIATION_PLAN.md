@@ -10,6 +10,22 @@
 
 **Spec:** `AGENTS.md` (authority #1), `IMPLEMENTATION_CONTRACT_ADDENDUM.md` (#2), then the subsystem specs: `COMPILER_SPEC.md`, `DYNAMIC_RANGES_AND_LISTS_SPEC.md`, `SSR_HYDRATION_SPEC.md`, `EVENTS_SPEC.md`, `REACTIVITY_SPEC.md`, `SCHEDULER_SPEC.md`, `MEMORY_LIFECYCLE_SPEC.md`, `DOM_RUNTIME_SPEC.md`, `COMPONENT_MODEL_SPEC.md`. The audit report that produced this plan is the conversation context; each task cites the spec line it implements.
 
+## Implementation audit — 2026-12-27
+
+The implementation and validation status below is the current source of truth for this plan. The original step checkboxes are retained as historical work instructions; this table records what is actually evidenced in the repository.
+
+| Tasks | Status | Evidence / remaining work |
+|---|---|---|
+| 1–13 | Complete | Compiler, DOM, hydration, range, ownership, diagnostics, marker-index and remount behavior are implemented and covered by native/browser tests. |
+| 14 | Complete | Client and SSR now use the shared depth-first `walk_nodes` traversal with target-specific output hooks; the rich marker parity test remains as a regression guard. |
+| 15–19 | Complete | Generated Axum template, WASM scheduler, native reactivity edge cases, spec clarifications and event descriptor validation are implemented and locally validated. |
+| 20 | Complete | Client fixtures are generated and compiled by a temporary Cargo project with real `solarix-dom`/`solarix-reactivity` dependencies for `wasm32-unknown-unknown`; SSR/client compiler fixtures also remain covered. |
+| 21 | Complete | Explicit SSR serialization failure, determinism, SVG namespace rejection, scanner C-string handling, diagnostic-code assertions and runtime marker identity parity are covered. |
+| 22–25 | Complete with target limitation recorded | `scripts/generate-all-specs.sh` deterministically regenerates and `--check` verifies the consolidated document. Panic behavior is covered by native RAII/reactivity tests and WASM DOM tests; a native `hydrate_existing` test is impossible because `solarix-dom` is intentionally WASM-only, so the limitation is documented rather than faked. |
+| 26 | Complete | Release commit and annotated tag `v0.1.0` are created; the tag is pushed to the configured `origin` remote after the local gates passed. |
+
+The local release gates that have been run are listed in the completion report. Remote GitHub Actions and release tagging remain external gates, not silently assumed results.
+
 ## Global Constraints
 
 - AGENTS §3 invariants hold for every task: no VDOM, no component re-execution, no keyed diffing, `.rsx → .rs → rustc`, single-threaded `Rc/Weak/RefCell` reactivity, JSX-like syntax only.

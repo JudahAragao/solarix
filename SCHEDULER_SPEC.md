@@ -33,7 +33,10 @@ Writes during a flush do not recursively flush or interrupt the current callback
 - There are no transaction snapshots: each read sees the current value at read time.
 - Self-recursive stack execution is forbidden.
 
-A configurable operation/iteration budget detects infinite reactive cycles. Exceeding it aborts the flush with a diagnostic; work must not be silently dropped.
+A configurable operation/iteration budget detects infinite reactive cycles.
+Exceeding it aborts the flush with a diagnostic while queued work remains
+queued; a subsequent flush repeats the diagnostic until the offending effect is
+disposed. Work must not be silently dropped.
 
 ## 5. Batch
 
@@ -48,6 +51,10 @@ WASM schedules at most one microtask for pending work. A write during a flush do
 Native effect panics unwind the current flush. RAII restores tracking, running,
 batch and scheduler state; the panic is not swallowed and remaining queued work
 stays pending. Native tests cover this behavior.
+
+If a native effect writes another signal during its initial run, the resulting
+cross-effect work is appended to the current deterministic flush according to
+the same FIFO rules; it is never executed recursively.
 
 `wasm32-unknown-unknown` does not provide recoverable Rust unwinding: an
 arbitrary Rust panic becomes a fatal trap in the browser. The WASM scheduler

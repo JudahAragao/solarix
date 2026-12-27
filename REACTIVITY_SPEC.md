@@ -36,7 +36,10 @@ Every write uses two phases:
 
 **B. Schedule:** upgrade handles and enqueue/mark effects dirty outside the signal borrow. Never execute callbacks during notification.
 
-`update` must finish its mutable borrow before scheduling. Its closure is not a safe place to recursively read/write the same signal.
+The `update` closure runs while the value borrow is held (inherent to
+`FnOnce(&mut T)`); the mutable borrow is released before subscribers are
+notified. Recursive same-signal reads/writes from inside the closure are a
+borrow error.
 
 ## 5. Effect execution
 
@@ -49,6 +52,11 @@ Recompute without holding the memo's internal borrow. Compute into a local, brie
 ## 7. Panic safety and disposal
 
 On native targets, RAII restores tracking, running, batch, and scheduler state after unwind. The runtime must not retain a partially borrowed graph. `dispose()` is idempotent: mark disposed, detach dependencies, remove/skip queued work, and prevent future runs. `Drop` is best-effort; explicit disposal is normative. `wasm32-unknown-unknown` cannot recover an arbitrary Rust panic after it traps, so recoverable DOM/hydration construction failures must be represented as `Result`/`JsValue` rather than a panic.
+
+The runtime also exposes deferred effect construction (`create_effect_deferred`),
+explicit activation (`EffectHandle::activate`), and `prime` for hydration
+transactions. `Memo::get` relies on the invariant that `create_memo` initializes
+its cache before returning.
 
 ## 8. Tests
 

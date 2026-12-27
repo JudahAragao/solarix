@@ -6,7 +6,10 @@
 **Targets:** WebAssembly client (`wasm32-unknown-unknown`) and native Rust SSR  
 **Edition:** Rust 2024
 
-> This document is normative for Solarix v0.1.0. If an example, README, issue, or implementation note conflicts with this plan or the questionnaire, this plan and the questionnaire take precedence. The compiler must reject unsupported syntax rather than silently reinterpret it.
+> Authority follows `AGENTS.md`, `IMPLEMENTATION_CONTRACT_ADDENDUM.md`, the
+> affected subsystem specification, `SOLARIX_ALL_SPECS.md`, this plan and the
+> questionnaire, then existing code/tests. The compiler must reject unsupported
+> syntax rather than silently reinterpret it.
 
 ---
 
@@ -61,7 +64,7 @@ The following invariants are mandatory:
 | Static attributes | Quoted string, boolean, and supported literal attributes |
 | Dynamic attributes | `name={rust_expr}` for the explicitly supported attribute categories |
 | Text expressions | `{rust_expr}` inside element content |
-| Components and props | Normal Rust component functions and typed Rust props structs; component calls through Rust expressions inside markup slots |
+| Components and props | JSX-like custom component elements and typed Rust props structs; generated calls remain ordinary Rust |
 | Reactivity | signals, effects, memos, `untracked`, `batch`, explicit effect disposal |
 | DOM | template cloning, node navigation, text updates, attribute/property updates, event listener registration and cleanup |
 | Lists | Rust iterator expressions in dynamic slots, subject to the dynamic-node contract in §7.5 |
@@ -110,14 +113,12 @@ solarix/
 │   ├── solarix-compiler/
 │   └── solarix-ssr/
 ├── examples/
-│   ├── counter/
-│   ├── todo-list/
-│   ├── form/
+│   ├── counter-client/
+│   ├── counter-ssr/
+│   ├── todo-client/
+│   ├── form-client/
 │   └── ssr-axum/
-└── tests/
-    ├── compiler/
-    ├── fixtures/
-    └── e2e/
+└── crates/*/tests/
 ```
 
 All five published crates must have version `0.1.0`, edition `2024`, and Apache-2.0 licensing. The workspace root is not itself a published crate.
@@ -672,7 +673,10 @@ Escape `&`, `<`, `>`, `"`, and `'` in text and attribute contexts. Text and attr
 - Hydration must scope marker lookup to the component root or use collision-safe component instance identifiers.
 - Client and server must agree on marker kind, order, and nesting.
 - Hydration attaches effects/listeners to existing nodes; it must not clone a second copy of the server-rendered tree.
-- A structural mismatch is a hydration error in development and a controlled failure in production. Silent duplicate rendering is forbidden.
+- A structural mismatch is a strict hydration error in every build profile. The
+  root remains unhydrated; explicit root-level remount is the only recovery and
+  must report that hydration was abandoned. Silent duplicate rendering is
+  forbidden.
 - Hydration must not assume browser DOM node indexes remain valid if the browser parser normalizes invalid HTML. Only valid supported HTML structures are guaranteed.
 
 ### 10.4 Important v0.1.0 limitation

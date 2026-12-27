@@ -18,6 +18,12 @@ The compiler MUST NOT interpret every `<` as markup.
 
 Markup is entered only at a documented expression-start position. For v0.1.0, use a conservative whitelist of expression positions rather than attempting to support every possible Rust grammar location.
 
+The normative whitelist is: immediately after the keywords `return`, `else`, or
+`if`; and immediately after `{`, `(`, `[`, `;`, `,`, `=`, `=>`, or `|` (ignoring
+whitespace and comments). The implementation must keep this list synchronized
+with the scanner; markup outside it remains Rust or receives an ambiguity
+diagnostic.
+
 A `<` begins markup only if:
 - the scanner is in an allowed expression-start position;
 - the following tokens match a valid Solarix tag start;

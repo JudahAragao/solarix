@@ -167,6 +167,8 @@ pub fn range_end_marker(id: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde::Serializer;
+    use serde::ser::Error as _;
 
     #[test]
     fn escaping_is_context_specific() {
@@ -198,5 +200,37 @@ mod tests {
         let mut output = String::new();
         push_children(&mut output, children);
         assert_eq!(output, "<b>x</b>");
+    }
+
+    #[test]
+    fn state_serialization_failure_is_explicit() {
+        struct Unsupported;
+        impl Serialize for Unsupported {
+            fn serialize<S>(&self, _serializer: S) -> Result<S::Ok, S::Error>
+            where
+                S: Serializer,
+            {
+                Err(S::Error::custom("unsupported state"))
+            }
+        }
+
+        let mut state = StateCollector::new();
+        let error = state.register("unsupported", Unsupported).unwrap_err();
+        assert!(
+            matches!(error, StateError::Serialization(message) if message.contains("unsupported state"))
+        );
+    }
+
+    #[test]
+    fn ssr_render_helpers_are_deterministic_across_runs() {
+        fn render() -> String {
+            format!(
+                "<main>{}{}{}",
+                text_marker(0),
+                escape_text("stable"),
+                range_end_marker(1)
+            )
+        }
+        assert_eq!(render(), render());
     }
 }

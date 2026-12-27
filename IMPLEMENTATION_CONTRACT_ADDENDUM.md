@@ -24,7 +24,7 @@ Each prop expression MUST be evaluated exactly once, in source order. Non-`Copy`
 
 ### 1.3 Children
 
-`Children` is an owned, target-aware, one-shot rendering payload. It is not a VDOM and MUST NOT have unconditional `Clone`. Rendering consumes it once. Repeated rendering is rejected in v0.1.0 unless the consumer explicitly creates a separate supported value.
+`Children` is an owned, target-aware, one-shot rendering payload. It is not a VDOM and MUST NOT have unconditional `Clone`. Rendering consumes it once. v0.1.0 has no repeated-consumption mechanism; a consumer may render separate child payloads only by explicitly creating separate supported values.
 
 ### 1.4 Dynamic ranges
 
@@ -47,7 +47,11 @@ must not advertise `catch_unwind` as a browser recovery mechanism. Recoverable
 DOM, range and hydration failures use explicit `Result`/`JsValue` values, and
 the hydration transaction disposes staged resources before returning the first
 failure. The release profile is not `panic = "abort"`; this preserves native
-cleanup while making the WASM limitation explicit.
+cleanup while making the WASM limitation explicit. The hydration activation
+boundary follows this policy: native activation panics remain observable after
+cleanup, while `wasm32-unknown-unknown` cleans up and resumes the panic.
+Recoverable client failures must be returned as `Result`/`JsValue` before
+activation.
 
 ## 2. Fixed v0.1.0 invariants
 

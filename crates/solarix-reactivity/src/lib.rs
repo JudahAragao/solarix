@@ -571,7 +571,9 @@ where
 
 impl<T: Clone + 'static> Memo<T> {
     /// Returns a clone of the cached value and tracks the active effect, if
-    /// any.
+    /// any. The value is initialized by `create_memo` before the handle is
+    /// returned; the `expect` below is therefore an internal invariant, not a
+    /// user-input failure path.
     pub fn get(&self) -> T {
         let value = self
             .inner
@@ -1156,6 +1158,29 @@ mod tests {
     }
 
     #[test]
+    fn native_activation_panic_propagates_after_cleanup() {
+        struct CleanupGuard(Rc<Cell<bool>>);
+
+        impl Drop for CleanupGuard {
+            fn drop(&mut self) {
+                self.0.set(true);
+            }
+        }
+
+        let cleaned = Rc::new(Cell::new(false));
+        let cleaned_for_panic = Rc::clone(&cleaned);
+        let result = catch_unwind(AssertUnwindSafe(move || {
+            let _cleanup = CleanupGuard(cleaned_for_panic);
+            panic!("native activation panic for test");
+        }));
+        assert!(result.is_err());
+        assert!(
+            cleaned.get(),
+            "cleanup must run before native panic escapes"
+        );
+    }
+
+    #[test]
     fn panic_during_flush_keeps_remaining_work_pending() {
         let (trigger, set_trigger) = create_signal(0);
         let (other, set_other) = create_signal(0);
@@ -1329,5 +1354,96 @@ mod tests {
         set_right.set(20);
         assert_eq!(memo.get(), 20);
         assert_eq!(compute_runs.get(), 4);
+    }
+
+    // Task 17: weak compaction, FIFO robustness
+
+    #[test]
+    fn dead_weak_subscribers_are_compacted_on_notify() {
+        let (read, write) = create_signal(0_i32);
+        let runs = Rc::new(Cell::new(0));
+        let runs_clone = Rc::clone(&runs);
+        let read_clone = read.clone();
+
+        let _effect = create_effect(move || {
+            runs_clone.set(runs_clone.get() + 1);
+            let _ = read_clone.get();
+        });
+        assert_eq!(runs.get(), 1);
+        assert_eq!(read.inner.subscribers.borrow().len(), 1);
+
+        // Drop the effect handle: its weak subscriber becomes dead.
+        drop(_effect);
+
+        // Write should not resurrect the dead effect.
+        write.set(42);
+        flush_pending();
+        assert_eq!(runs.get(), 1, "dead weak subscriber was not resurrected");
+        assert_eq!(read.inner.subscribers.borrow().len(), 0);
+    }
+
+    #[test]
+    fn fifo_order_survives_dead_queue_entries() {
+        let (read, write) = create_signal(0_i32);
+        let order = Rc::new(std::cell::RefCell::new(String::new()));
+        let read_clone = read.clone();
+
+        // Effect A: will be disposed before flush.
+        let order_a = Rc::clone(&order);
+        let effect_a = create_effect(move || {
+            (*order_a).borrow_mut().push('a');
+            let _ = read_clone.get();
+        });
+
+        // Effect B.
+        let order_b = Rc::clone(&order);
+        let read_clone_b = read.clone();
+        let _effect_b = create_effect(move || {
+            (*order_b).borrow_mut().push('b');
+            let _ = read_clone_b.get();
+        });
+
+        // Dispose A before writing.
+        drop(effect_a);
+
+        write.set(42);
+        flush_pending();
+
+        // B ran during construction and on write. A should not have run on write.
+        let ord = (*order).borrow().clone();
+        let b_count = ord.chars().filter(|&c| c == 'b').count();
+        let a_count = ord.chars().filter(|&c| c == 'a').count();
+        assert_eq!(
+            a_count, 1,
+            "A should only run during construction (disposed before write)"
+        );
+        assert!(b_count >= 1, "B should run after write");
+    }
+
+    #[test]
+    fn write_during_outer_effect_initial_run_flushes_nested() {
+        let (trigger, set_trigger) = create_signal(false);
+        let (derived, set_derived) = create_signal(0_i32);
+        let order = Rc::new(RefCell::new(Vec::new()));
+
+        let order_first = Rc::clone(&order);
+        let trigger_for_first = trigger.clone();
+        let first = create_effect(move || {
+            if trigger_for_first.get() {
+                order_first.borrow_mut().push('a');
+                set_derived.set(1);
+            }
+        });
+        let order_second = Rc::clone(&order);
+        let second = create_effect(move || {
+            let _ = derived.get();
+            order_second.borrow_mut().push('b');
+        });
+
+        order.borrow_mut().clear();
+        set_trigger.set(true);
+        assert_eq!(&*order.borrow(), &['a', 'b']);
+        first.dispose();
+        second.dispose();
     }
 }

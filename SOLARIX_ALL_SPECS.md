@@ -1,15 +1,23 @@
 # Solarix v0.1.0 — Complete Architecture Specifications
 
-
 ---
-
 # Document: README.md
-
-# Solarix — Architecture Specifications
+# Solarix
 
 **Contract:** v0.1.0 · **Targets:** WASM client + native Rust SSR · **Edition:** Rust 2024
 
-These documents resolve the operational contracts while preserving the established architecture: `.rsx` is Rust plus constrained JSX-like markup; `solarix-c` transpiles to `.rs`; `rustc` owns Rust typing and ownership; the browser uses the real DOM; there is no Virtual DOM; component functions execute once; effects update exact nodes or bounded ranges.
+Solarix is a web UI library in Rust that compiles **`.rsx`** directly into the **real browser DOM** (via `wasm-bindgen` + `web-sys` in WebAssembly), without Virtual DOM. Its architecture is inspired by **SolidJS**: static HTML is cloned once via `<template>` and fine-grained reactivity (`create_signal` / `create_effect`) updates only the exact node that changed.
+
+`.rsx` is Rust plus constrained JSX-like markup; `solarix-c` transpiles to `.rs`; `rustc` owns Rust typing and ownership.
+
+Semantic HTML is emitted for the supported subset. The same `.rsx` can be
+generated for native SSR and the WASM client; strict root validation and
+generated activation after hydration are implemented for components,
+one-shot children, dynamic text, direct events and non-keyed ranges.
+
+## Specifications
+
+These documents resolve the operational contracts while preserving the established architecture:
 
 | Document | Responsibility |
 |---|---|
@@ -24,14 +32,148 @@ These documents resolve the operational contracts while preserving the establish
 | `SSR_HYDRATION_SPEC.md` | SSR/client equivalence, markers, hydration, mismatch recovery |
 | `MEMORY_LIFECYCLE_SPEC.md` | Scope tree, resource ownership, teardown |
 
-Read in that order. MUST/MUST NOT are normative. These specs do not add fragments, keyed reconciliation, spread props, `rsx!`, streaming SSR, Suspense, routing, global state, or multithreaded execution.
+Read in that order. MUST/MUST NOT are normative.
 
+These specs do not add fragments, keyed reconciliation, spread props, `rsx!`, streaming SSR, Suspense, routing, global state, or multithreaded execution.
 
+## License
+
+Apache-2.0 (see `LICENSE`).
+
+## Status
+
+M1 complete. `solarix-reactivity` implements signals, effects, memos, `untracked`, `batch`, explicit effect disposal, and the scheduler (native synchronous adapter and WASM microtask adapter). `solarix-dom` implements template cloning, checked node navigation, text/attribute mutation, direct event listeners with cleanup, owner scopes, strict marker validation and non-keyed dynamic ranges.
+
+M2 is operational for the counter vertical slice: the compiler output compiles
+for WASM and runs in headless Chrome; native SSR output also compiles and
+renders. M3 has a native SSR renderer, versioned explicit state collector,
+shared marker protocol, strict root hydration and generated Axum interaction
+tests using HTML emitted by the native server. Coverage includes components,
+`Children`, conditional/list ranges, typed controls and nested mismatch
+rejection. The compiler, runtime, range, SSR and hydration suites remain
+limited to the documented subset. See `IMPLEMENTATION_PLAN.md` and
+`RELEASE_NOTES.md` for the milestone plan and release limitations.
+
+## Structure
+
+```
+crates/solarix-reactivity  # signals, effects, memos and scheduler (std only)
+crates/solarix-dom         # clone_template, DOM navigation, events (web-sys)
+crates/solarix-compiler    # CLI solarix-c: .rsx -> .rs (client + server)
+crates/solarix-ssr         # HTML string generation on the server
+crates/solarix             # meta-crate (re-exports)
+examples/counter-client    # generated WASM counter vertical slice
+examples/counter-ssr       # generated native SSR vertical slice
+examples/ssr-axum          # ui/server/client workspace layout
+```
+
+## Examples (`.rsx` input)
+
+### Counter
+
+```rust
+pub fn Counter() -> DomNode {
+    let (count, set_count) = create_signal(0);
+
+    return (
+        <div class="box">
+            <h1>Title</h1>
+            <p>Value: {count.get()}</p>
+            <button onClick={move |_event| set_count.update(|n| *n += 1)}>Add</button>
+        </div>
+    );
+}
+```
+
+### Text input with two-way binding
+
+```rust
+use wasm_bindgen::JsCast;
+
+pub fn Input() -> DomNode {
+    let (name, set_name) = create_signal(String::new());
+
+    return (
+        <div>
+            <label>Name:</label>
+            <input
+                value={name.get()}
+                onInput={move |event| {
+                    let target = event
+                        .target()
+                        .and_then(|node| node.dyn_into::<web_sys::HtmlInputElement>().ok())
+                        .expect("input event target");
+                    set_name.set(target.value());
+                }}
+            />
+            <p>Hello, {name.get()}</p>
+        </div>
+    );
+}
+```
+
+### Dynamic attributes
+
+```rust
+pub fn Button(props: ButtonProps) -> DomNode {
+    return (
+        <button
+            class={if props.primary { "btn-primary" } else { "btn-secondary" }}
+            disabled={props.loading}
+            onClick={move |_| props.on_click()}
+        >
+            {props.label}
+        </button>
+    );
+}
+```
+
+### List rendering (Rust iteration inside `{}`)
+
+```rust
+pub fn TodoList(props: TodoListProps) -> DomNode {
+    return (
+        <ul>
+            {props.items.iter().map(|item| {
+                let completed = item.completed;
+                (
+                    <li class={if completed { "done" } else { "" }}>
+                        {item.text}
+                    </li>
+                )
+            })}
+        </ul>
+    );
+}
+```
+
+### Conditional rendering (Rust ternary inside `{}`)
+
+```rust
+pub fn Alert(props: AlertProps) -> DomNode {
+    return (
+        <div>
+            {if props.show {
+                <div class="alert">{props.message}</div>
+            } else {
+                <div></div>
+            }}
+        </div>
+    );
+}
+```
+
+> Note: attributes like `value={...}`, `disabled={...}`, `class={...}` accept any Rust expression inside `{}`. Event handlers (`onClick`, `onInput`, etc.) capture signals with `move` so they outlive the component function.
+
+The compiler emits code that clones a `<template>`, navigates to the exact text node, wraps `{count.get()}` in a `create_effect` and attaches the click directly to the real DOM button. The component runs exactly once; each click updates only that text node.
+
+## Targets
+
+- Client: `wasm32-unknown-unknown` (single-threaded; `Rc<RefCell>`, no `Arc<Mutex>`)
+- Server: native Rust (Axum)
 
 ---
-
 # Document: IMPLEMENTATION_CONTRACT_ADDENDUM.md
-
 # Implementation Contract Addendum
 
 **Version:** 0.1.0 · **Status:** Normative clarification to `IMPLEMENTATION_PLAN.md` and `IMPLEMENTATION_QUESTIONNAIRE.md`
@@ -58,7 +200,7 @@ Each prop expression MUST be evaluated exactly once, in source order. Non-`Copy`
 
 ### 1.3 Children
 
-`Children` is an owned, target-aware, one-shot rendering payload. It is not a VDOM and MUST NOT have unconditional `Clone`. Rendering consumes it once. Repeated rendering is rejected in v0.1.0 unless the consumer explicitly creates a separate supported value.
+`Children` is an owned, target-aware, one-shot rendering payload. It is not a VDOM and MUST NOT have unconditional `Clone`. Rendering consumes it once. v0.1.0 has no repeated-consumption mechanism; a consumer may render separate child payloads only by explicitly creating separate supported values.
 
 ### 1.4 Dynamic ranges
 
@@ -71,6 +213,21 @@ Each component instance owns a cleanup scope. Effects, listeners, nested compone
 ### 1.6 Hydration
 
 Hydration is strict by default. Validate markers, node kinds, element names, order, and range boundaries before attaching effects/listeners. Never clone a second tree or silently repair arbitrary DOM. Optional recovery is root-level client remount, explicitly configured and reported.
+
+### 1.7 Panic policy
+
+Native builds use `panic = "unwind"`. Owner guards and cleanup paths are tested
+under native panic, and the panic remains observable. The browser target
+`wasm32-unknown-unknown` cannot recover an arbitrary Rust panic: the runtime
+must not advertise `catch_unwind` as a browser recovery mechanism. Recoverable
+DOM, range and hydration failures use explicit `Result`/`JsValue` values, and
+the hydration transaction disposes staged resources before returning the first
+failure. The release profile is not `panic = "abort"`; this preserves native
+cleanup while making the WASM limitation explicit. The hydration activation
+boundary follows this policy: native activation panics remain observable after
+cleanup, while `wasm32-unknown-unknown` cleans up and resumes the panic.
+Recoverable client failures must be returned as `Result`/`JsValue` before
+activation.
 
 ## 2. Fixed v0.1.0 invariants
 
@@ -96,15 +253,12 @@ Hydration is strict by default. Validate markers, node kinds, element names, ord
 - SSR/client marker parity and deterministic output tests.
 - Hydration tests for missing, duplicate, reordered, wrong-kind, and extra nodes.
 - Failed hydration must not leave active listeners or duplicate DOM.
+- Native panic cleanup and recoverable WASM construction-error cleanup are both tested; arbitrary WASM Rust panic recovery is not promised.
 
 Any MUST-level change requires updating the relevant spec, plan, questionnaire, examples, and tests in one change set.
 
-
-
 ---
-
 # Document: COMPILER_SPEC.md
-
 # Compiler Specification
 
 ## 1. Responsibility
@@ -124,6 +278,12 @@ The compiler MUST NOT interpret every `<` as markup.
 ## 3. Rust/markup boundary
 
 Markup is entered only at a documented expression-start position. For v0.1.0, use a conservative whitelist of expression positions rather than attempting to support every possible Rust grammar location.
+
+The normative whitelist is: immediately after the keywords `return`, `else`, or
+`if`; and immediately after `{`, `(`, `[`, `;`, `,`, `=`, `=>`, or `|` (ignoring
+whitespace and comments). The implementation must keep this list synchronized
+with the scanner; markup outside it remains Rust or receives an ambiguity
+diagnostic.
 
 A `<` begins markup only if:
 - the scanner is in an allowed expression-start position;
@@ -172,18 +332,23 @@ Build a small source-located AST with element, component, text, and expression n
 
 Diagnostics include file, line, column, span, error code, and actionable message. Diagnose malformed/mismatched tags, duplicate attributes, invalid props, unsupported spreads, void-element children, unterminated slots, ambiguous `<`, and unsupported expression result categories.
 
+Unsupported expression result categories are diagnosed syntactically (code `E-UNSUPPORTED_EXPR`) with a message naming the category. The four categories are exhaustive for v0.1.0:
+
+1. **Empty slot** — `{}` (only whitespace or nothing between the braces).
+2. **Top-level assignment expression** — `{ x = y }`, where `=` is at nesting level 0 and is not part of `==`, `=>`, `>=`, `<=`, `!=`, and is not part of a `let`/`mut` declaration. Comparison operators are explicitly excluded.
+3. **Unit-producing block** — the block's last statement ends in `;` with no final expression (`{ let a = 1; }`, `{ foo(); }`).
+4. **Items-only block** — the top level consists solely of item declarations with no final expression (`{ fn f() {} }`, `{ struct S; }`, `{ use x; }`).
+
+Type-level result categories (for example, type mismatches, trait bounds) are left to `rustc` per §1. Anything syntactically ambiguous is passed to `rustc` without diagnosis — there are no false positives.
+
 ## 8. Required tests
 
 Comparison vs markup; generics/turbofish; nested closures; raw strings with hashes; char vs lifetime; nested comments; macros; `if`/`match`; qualified components; mismatched tags; void elements; duplicate props; deterministic client/SSR IDs; compile-pass and compile-fail fixtures.
 
 Full Rust parsing, macro expansion, arbitrary markup positions, fragments, spreads, and automatic ambiguity recovery are deferred.
 
-
-
 ---
-
 # Document: COMPONENT_MODEL_SPEC.md
-
 # Component, Props, and Children Specification
 
 ## 1. Component model
@@ -249,7 +414,7 @@ Ordinary props are snapshots. A prop containing `ReadSignal<T>` or `Memo<T>` can
 
 Cloning children could duplicate listener/effect ownership or imply that a DOM node can be mounted in two places. Therefore `Children` MUST NOT implement unconditional `Clone` in v0.1.0.
 
-Repeated rendering requires a future explicit factory/render-function abstraction that defines whether each invocation creates fresh component instances and effects. It is not part of v0.1.0.
+v0.1.0 has no repeated-consumption mechanism; a consumer may render separate child payloads only by explicitly creating separate supported values.
 
 ## 5. Component scope
 
@@ -265,12 +430,8 @@ Moved prop reused; prop expression evaluated twice; children supplied without fi
 
 Spread props, implicit defaults, automatic cloning, repeatable children factories, rerendering, and multiple roots are deferred.
 
-
-
 ---
-
 # Document: REACTIVITY_SPEC.md
-
 # Reactivity Runtime Specification
 
 ## 1. Model and API
@@ -309,7 +470,10 @@ Every write uses two phases:
 
 **B. Schedule:** upgrade handles and enqueue/mark effects dirty outside the signal borrow. Never execute callbacks during notification.
 
-`update` must finish its mutable borrow before scheduling. Its closure is not a safe place to recursively read/write the same signal.
+The `update` closure runs while the value borrow is held (inherent to
+`FnOnce(&mut T)`); the mutable borrow is released before subscribers are
+notified. Recursive same-signal reads/writes from inside the closure are a
+borrow error.
 
 ## 5. Effect execution
 
@@ -321,18 +485,19 @@ Recompute without holding the memo's internal borrow. Compute into a local, brie
 
 ## 7. Panic safety and disposal
 
-RAII restores tracking, running, batch, and scheduler state after unwind. The runtime must not retain a partially borrowed graph. `dispose()` is idempotent: mark disposed, detach dependencies, remove/skip queued work, and prevent future runs. `Drop` is best-effort; explicit disposal is normative.
+On native targets, RAII restores tracking, running, batch, and scheduler state after unwind. The runtime must not retain a partially borrowed graph. `dispose()` is idempotent: mark disposed, detach dependencies, remove/skip queued work, and prevent future runs. `Drop` is best-effort; explicit disposal is normative. `wasm32-unknown-unknown` cannot recover an arbitrary Rust panic after it traps, so recoverable DOM/hydration construction failures must be represented as `Result`/`JsValue` rather than a panic.
+
+The runtime also exposes deferred effect construction (`create_effect_deferred`),
+explicit activation (`EffectHandle::activate`), and `prime` for hydration
+transactions. `Memo::get` relies on the invariant that `create_memo` initializes
+its cache before returning.
 
 ## 8. Tests
 
 Nested writes; effects writing other signals; self-invalidation; conditional dependency changes; dead weak refs; memo equality suppression; panic restoration; disposal while queued; disposal during parent teardown.
 
-
-
 ---
-
 # Document: SCHEDULER_SPEC.md
-
 # Scheduler Specification
 
 ## 1. Guarantees
@@ -368,7 +533,10 @@ Writes during a flush do not recursively flush or interrupt the current callback
 - There are no transaction snapshots: each read sees the current value at read time.
 - Self-recursive stack execution is forbidden.
 
-A configurable operation/iteration budget detects infinite reactive cycles. Exceeding it aborts the flush with a diagnostic; work must not be silently dropped.
+A configurable operation/iteration budget detects infinite reactive cycles.
+Exceeding it aborts the flush with a diagnostic while queued work remains
+queued; a subsequent flush repeats the diagnostic until the offending effect is
+disposed. Work must not be silently dropped.
 
 ## 5. Batch
 
@@ -382,21 +550,24 @@ WASM schedules at most one microtask for pending work. A write during a flush do
 
 Native effect panics unwind the current flush. RAII restores tracking, running,
 batch and scheduler state; the panic is not swallowed and remaining queued work
-stays pending. `wasm32-unknown-unknown` cannot recover arbitrary Rust panics;
-they become fatal browser traps. Recoverable DOM/hydration construction
-failures therefore use `Result`/`JsValue`, and both native panic restoration and
-WASM error cleanup are tested.
+stays pending. Native tests cover this behavior.
+
+If a native effect writes another signal during its initial run, the resulting
+cross-effect work is appended to the current deterministic flush according to
+the same FIFO rules; it is never executed recursively.
+
+`wasm32-unknown-unknown` does not provide recoverable Rust unwinding: an
+arbitrary Rust panic becomes a fatal trap in the browser. The WASM scheduler
+therefore does not claim to catch or continue after arbitrary effect panics.
+Public DOM/hydration construction failures that are expected to be recoverable
+must return `Result`/`JsValue`; WASM tests cover cleanup for those error paths.
 
 ## 8. Ordering
 
 FIFO by first invalidation is guaranteed. Global topological order across arbitrary effects is not. Use memos for derived values.
 
-
-
 ---
-
 # Document: DOM_RUNTIME_SPEC.md
-
 # DOM Runtime Specification
 
 ## 1. Principle
@@ -434,26 +605,27 @@ Each entry includes template/component identity, slot ID, slot kind (`Text`, `At
 
 ## 6. Mutation
 
-Dynamic text targets a dedicated `Text` node bracketed by versioned `tN`/`teN`
-markers; hydration requires that text node to already exist. Dynamic attributes
-target the exact element. Boolean attributes use presence/absence. DOM
-properties use typed mappings, not blanket stringification. Fallible DOM
-operations return `Result`.
+Dynamic text targets a dedicated `Text` node bracketed by its versioned start/end markers (`tN`/`teN`). Hydration requires that text node to already exist; it never creates a missing text node. Dynamic attributes target the exact element. Boolean attributes use presence/absence. DOM properties use typed mappings, not blanket stringification. Fallible DOM operations return `Result`.
 
-## 7. External mutation
+## 7. Typed properties
 
-Arbitrary external DOM mutation is not reactive in v0.1.0. If managed nodes are removed/reparented, including into another `DocumentFragment`, runtime reports detached/stale handle errors; it must not bind another node. Roots expose explicit `dispose()` and `unmount()` operations. Generated `handle_result` stages expected construction failures during hydration instead of activating a partial tree.
+The initial v0.1.0 mapping covers string `value`, boolean `checked`, `disabled`, `selected`, `required`, `multiple`, and `readOnly`, plus native integer setters for `tabIndex`, `maxLength`, and `minLength`. Unsupported typed properties fail explicitly; they are not silently stringified.
 
-## 8. Tests
+## 8. External mutation
+
+Arbitrary external DOM mutation is not reactive in v0.1.0. Once a managed node has been mounted, removing or reparenting it—even into another `DocumentFragment`—makes the handle stale; runtime reports an error and must not bind another node. A root exposes explicit `dispose()` and `unmount()` operations for deterministic teardown.
+
+Generated fallible operations use `handle_result`: ordinary mounting reports a
+JavaScript exception, while a hydration root records the first `Result` failure
+for the root transaction. This prevents an expected structural/construction
+failure from activating a partial hydrated tree.
+
+## 9. Tests
 
 Text updates only its node; sibling insertion never retargets effects; nested ranges preserve slot identity; detached handles report errors; attribute/property targets are correct; repeated mounts resolve deterministically.
 
-
-
 ---
-
 # Document: DYNAMIC_RANGES_AND_LISTS_SPEC.md
-
 # Dynamic Ranges and Lists Specification
 
 ## 1. Scope
@@ -474,7 +646,7 @@ Each dynamic slot has stable start/end anchors under one parent. `RangeHandle` o
 6. Attach new scope to the range.
 7. On preparation failure, dispose pending scope and leave old content intact.
 
-Anchors are never removed during replacement. Never clear the parent or rediscover the range using a stale child index. If commit fails after old content removal, remove partial inserts, restore the old nodes in order, dispose the pending scope, and report a failed update; do not claim success.
+Anchors are never removed during replacement. Never clear the parent or rediscover the range using a stale child index. If commit fails after old content removal, restore the previously removed nodes in their original order, dispose the pending scope, and report a failed update; never claim success.
 
 ## 4. Conditionals
 
@@ -492,18 +664,14 @@ A range effect invalidating itself is queued for a later scheduler pass. It must
 
 ## 7. SSR/hydration
 
-SSR emits matching start/end markers. Hydration validates and adopts existing nodes between anchors; it does not clone duplicate content.
+SSR emits matching start/end markers. Hydration validates and adopts existing nodes between anchors; it does not clone duplicate content. Fallible range preparation must dispose a pending scope and preserve the mounted range when construction fails.
 
 ## 8. Tests
 
 Empty/one/many nodes; conditional transitions; list growth/shrink/reorder/empty; anchors retain identity; old listeners stop firing; old effects stop updating detached nodes; partial construction failure cleans up; nested ranges; hydration adopts existing nodes.
 
-
-
 ---
-
 # Document: EVENTS_SPEC.md
-
 # Events Specification
 
 ## 1. Model
@@ -538,14 +706,13 @@ For `once`, update handle state after the browser removes the listener; later di
 
 ## 6. Tests
 
-Capture/bubble order; default prevention; passive constraints; stop propagation; once; unmount cleanup; list replacement cleanup; closure release; signal updates inside handlers.
-
-
+Capture/bubble order; default prevention; passive constraints; stop propagation;
+`stopImmediatePropagation` for later same-target listeners; once; unmount
+cleanup; list replacement cleanup; closure release; signal updates inside
+handlers.
 
 ---
-
 # Document: SSR_HYDRATION_SPEC.md
-
 # SSR and Hydration Specification
 
 ## 1. Guarantee
@@ -560,13 +727,13 @@ Hydratable output must not depend on independently generated random values, inde
 
 ## 3. Escaping and state
 
-Use context-appropriate escaping for text (`&`, `<`, `>`), quoted attributes (`&`, `<`, `>`, `"`, `'`), and JSON script payloads. Escape closing-script sequences safely. Never concatenate untrusted values as raw HTML. The public SSR API accepts child output only through the explicit `TrustedHtml` boundary; plain `String`/`&str` are not raw-HTML inputs.
+Use context-appropriate escaping for text (`&`, `<`, `>`), quoted attributes (`&`, `<`, `>`, `"`, `'`), and JSON script payloads. Escape closing-script sequences safely. Never concatenate untrusted values as raw HTML. The public SSR API accepts child output only through the explicit `TrustedHtml` boundary used by compiler-generated output; plain `String`/`&str` are not raw-HTML inputs.
 
-Only explicitly registered serializable state is emitted. Registration has a stable key, serializable value, and root/component scope. No automatic serialization of all signals or props. Duplicate keys/unsupported values are errors. The payload is a versioned envelope, and the client exposes explicit `read_hydration_state()`/`HydrationState::get()` consumption before activation.
+Only explicitly registered serializable state is emitted. Registration has a stable key, serializable value, and root/component scope. No automatic serialization of all signals or props. Duplicate keys/unsupported values are errors. The emitted payload is a versioned JSON envelope with `version` and an object-valued `values` member; the client validates script type, JSON syntax, envelope shape, and protocol version before activating hydration.
 
 ## 4. Marker protocol
 
-Markers are deterministic, sequential, depth-first, and scoped to one root. They distinguish at least dynamic text slots, dynamic child ranges, and component/root boundaries where needed. Client and SSR use the same slot traversal algorithm. Marker schema has a version.
+Markers are deterministic, sequential, depth-first, and scoped to one root. Marker IDs are unique within one hydration root; the compiler guarantees uniqueness per compilation unit by threading one slot counter through every fragment and component-children builder. They distinguish at least dynamic text slots (`tN` followed by a dedicated text node and `teN`), dynamic child ranges, and component/root boundaries where needed. Client and SSR use the same slot traversal algorithm. Marker schema has a version.
 
 ## 5. Hydration algorithm
 
@@ -591,21 +758,18 @@ Diagnostic includes root/component identity, slot ID, expected vs actual node/ma
 
 Strict failure is default: leave root unhydrated and report structured diagnostics. Optional recovery is explicit root-level client remount: dispose partial hydration resources, replace only the failed root container contents, mount once, and report hydration abandonment. No silent subtree patching or partial success.
 
-Generated `handle_result` calls stage the first recoverable construction error
-while a root is hydrating. Effects and listeners are activated only after the
-complete render succeeds; `diagnose_hydration_template` reports a structured
-diagnostic without activation.
+The client API exposes `read_hydration_state()` for explicit state consumption
+and `HydrationState::get(key)` for registered values. `diagnose_hydration_template`
+returns a structured `HydrationDiagnostic` without activating the root. During a
+generated transaction, `handle_result` records the first recoverable failure;
+listeners and effects are activated only when the complete render succeeds.
 
 ## 8. Tests
 
 Marker parity; escaping; safe JSON; deterministic output; successful hydration preserves node object identity; missing/duplicate/reordered/wrong-kind/extra nodes; state version mismatch; no listeners on failed validation; explicit remount; no duplicate DOM.
 
-
-
 ---
-
 # Document: MEMORY_LIFECYCLE_SPEC.md
-
 # Memory and Component Lifecycle Specification
 
 ## 1. Ownership goal
@@ -635,7 +799,7 @@ An internal `OwnerScope` supports child creation, resource registration, idempot
 
 ## 4. Creation and nesting
 
-Component construction installs an owner guard. Nested component calls create child scopes and restore the parent owner on return. Effects/listeners created during construction register with the active scope. Native panics during construction unwind through the guard and dispose resources already registered to the incomplete scope. On `wasm32-unknown-unknown`, arbitrary Rust panics are fatal traps; recoverable construction failures return `Result` and dispose the incomplete scope before returning.
+Component construction installs an owner guard. Nested component calls create child scopes and restore the parent owner on return. Effects/listeners created during construction register with the active scope. Native panics during construction unwind through the guard and dispose resources already registered to the incomplete scope. On `wasm32-unknown-unknown`, arbitrary Rust panics are fatal traps; recoverable construction failures must return `Result` and dispose the incomplete scope before returning.
 
 ## 5. Disposal order
 
@@ -651,7 +815,7 @@ Implementation may refine listener/effect order if callbacks cannot touch detach
 
 ## 6. DOM ownership
 
-A component scope owns its root node/range. Parent unmount disposes descendants before removing the parent DOM. Child scope cannot outlive the range containing its nodes.
+A component scope owns its root node/range. `DomNode::dispose()` explicitly disposes the associated root scope, and `DomNode::unmount()` disposes it before removing the exact root node from its parent. Parent unmount disposes descendants before removing the parent DOM. Child scope cannot outlive the range containing its nodes. Range callbacks retain only a weak owner reference, so the owner/effect/range graph has no strong cycle.
 
 ## 7. Forbidden leak patterns
 

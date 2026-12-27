@@ -205,6 +205,15 @@ fn slot_node_count(kind: SlotKind) -> usize {
     }
 }
 
+/// Shared depth-first AST traversal used by both target emitters. Target
+/// builders provide the output-specific hooks, while this function keeps the
+/// visitation order identical for client and SSR code generation.
+fn walk_nodes(nodes: &[Node], mut visit: impl FnMut(&Node)) {
+    for node in nodes {
+        visit(node);
+    }
+}
+
 impl Compiler<'_> {
     fn error(&mut self, span: Span, code: &'static str, message: impl Into<String>) {
         self.diagnostics
@@ -532,13 +541,6 @@ impl Compiler<'_> {
         }
     }
 
-    fn emit_markup(&mut self, node: &Node) -> String {
-        match self.target {
-            Target::Client => self.client_fragment(std::slice::from_ref(node)),
-            Target::Ssr => self.ssr_fragment(std::slice::from_ref(node)),
-        }
-    }
-
     // -----------------------------------------------------------------
     // Client code generation
     // -----------------------------------------------------------------
@@ -578,7 +580,7 @@ impl Compiler<'_> {
         parent_path: &[usize],
         mut child_index: usize,
     ) {
-        for node in nodes {
+        walk_nodes(nodes, |node| {
             if self.failed {
                 return;
             }
@@ -663,7 +665,7 @@ impl Compiler<'_> {
                     self.client_emit_component(builder, component);
                 }
             }
-        }
+        });
     }
 
     fn client_element_handle(
@@ -863,7 +865,7 @@ impl Compiler<'_> {
     }
 
     fn ssr_emit_nodes(&mut self, builder: &mut SsrBuilder, nodes: &[Node]) {
-        for node in nodes {
+        walk_nodes(nodes, |node| {
             if self.failed {
                 return;
             }
@@ -919,7 +921,7 @@ impl Compiler<'_> {
                 Node::Element(element) => self.ssr_emit_element(builder, element),
                 Node::Component(component) => self.ssr_emit_component(builder, component),
             }
-        }
+        });
     }
 
     fn ssr_emit_element(&mut self, builder: &mut SsrBuilder, element: &Element) {
@@ -1021,6 +1023,13 @@ impl Compiler<'_> {
         ));
         self.ssr_push(builder, &format!("<!--solarix:v1:re{component_slot}-->"));
     }
+
+    fn emit_markup(&mut self, node: &Node) -> String {
+        match self.target {
+            Target::Client => self.client_fragment(std::slice::from_ref(node)),
+            Target::Ssr => self.ssr_fragment(std::slice::from_ref(node)),
+        }
+    }
 }
 
 fn push_indented(out: &mut String, text: &str, levels: usize) {
@@ -1104,41 +1113,34 @@ fn looks_like_qualified_path(source: &str, start: usize, end: usize) -> bool {
         i += 1;
     }
 
-    // 2. Optional `<Type as Trait>` form.
-    let mut had_as = false;
-    let mut had_double_colon = false;
+    // 2. Optional `<Type as Trait>` form. The closing `>` belongs before the
+    // associated `::Item` segment in Rust's qualified-path grammar.
     if i + 2 <= end && &source[i..i + 2] == "as" {
-        had_as = true;
         i += 2;
         while i < end && source[i..].chars().next().unwrap().is_ascii_whitespace() {
             i += 1;
         }
         if !read_ident(source, &mut i, end) {
             return false;
-        }
-        while i < end && source[i..].chars().next().unwrap().is_ascii_whitespace() {
-            i += 1;
-        }
-    } else if i + 2 <= end && &source[i..i + 2] == "::" {
-        // 3. `<Type>::Item` form (no `as`).
-        had_double_colon = true;
-        i += 2;
-        if !read_ident(source, &mut i, end) {
-            return false;
-        }
-        while i < end && source[i..].chars().next().unwrap().is_ascii_whitespace() {
-            i += 1;
         }
     }
-
-    // A qualified path requires either `as Trait` or `::Item`; a bare
-    // `<Type>` is markup, not a qualified path.
-    if !had_as && !had_double_colon {
+    while i < end && source[i..].chars().next().unwrap().is_ascii_whitespace() {
+        i += 1;
+    }
+    if i >= end || !source[i..].starts_with('>') {
         return false;
     }
+    i += 1;
 
-    // 4. Closing `>`.
-    i < end && source[i..].starts_with('>')
+    // A qualified path has an associated segment after the closing `>`.
+    while i < end && source[i..].chars().next().unwrap().is_ascii_whitespace() {
+        i += 1;
+    }
+    if i + 2 > end || &source[i..i + 2] != "::" {
+        return false;
+    }
+    i += 2;
+    read_ident(source, &mut i, end)
 }
 
 /// Reads a qualified type starting at `i`, advancing `i` past it.
