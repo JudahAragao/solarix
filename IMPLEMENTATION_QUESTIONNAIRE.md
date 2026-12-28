@@ -1,12 +1,12 @@
 # Solarix — Implementation Decisions Questionnaire
 
-**Contract version:** `1.0.0`  
-**Target release:** `0.1.0`  
-**Status:** Decisions closed; implementation contract  
-**License:** Apache-2.0  
-**Companion:** `IMPLEMENTATION_PLAN.md`
+**Baseline contract:** `0.1.0`
+**Development extension:** `0.2.0`
+**Status:** v0.1.0 decisions closed; v0.2.0 development decisions approved
+**License:** Apache-2.0
+**Companions:** `IMPLEMENTATION_PLAN.md`, `DEV_SERVER_SPEC.md`
 
-> This questionnaire records the decisions that define v0.1.0. It is not an open brainstorming document. The answers below are normative. The implementation must not reinterpret them independently.
+> This questionnaire records the frozen v0.1.0 baseline and the approved v0.2.0 development extension. It is not an open brainstorming document. The answers below are normative. The implementation must not reinterpret them independently.
 
 ---
 
@@ -391,7 +391,7 @@ The script payload must be escaped safely, including closing-script sequences. S
 
 ### 8.1 How do consumers use Solarix?
 
-**Decision:** Consumers declare components and props in `.rsx`, run the CLI, include generated `.rs`, and compile the result with Cargo. Workspace path dependencies are the v0.1.0 baseline.
+**Decision:** v0.1.0 consumers declare components and props in `.rsx`, run the CLI, include generated `.rs`, and compile with Cargo. v0.2.0 adds `solarix new`/`solarix init`; the generated one-package scaffold starts the complete workflow with `cargo run`.
 
 ### 8.2 Where does generated code live?
 
@@ -413,9 +413,9 @@ The example must explicitly solve the difference between client `DomNode` and na
 
 ### 9.1 Is the target version confirmed?
 
-**Decision: YES — `0.1.0` is the released runtime baseline.** The development
-workflow is specified separately as the `v0.2.0` contract on the dedicated
-development branch. Runtime crates remain `0.1.0` until the v0.2.0 gates pass.
+**Decision: YES — `0.1.0` is the released runtime baseline and `0.2.0` is the
+approved development extension.** The first coordinated development release
+is `0.2.0-alpha.1`, followed by `0.2.0` after all gates pass.
 
 ### 9.2 Which features are explicitly deferred?
 
@@ -430,16 +430,15 @@ development branch. Runtime crates remain `0.1.0` until the v0.2.0 gates pass.
 **Decision:** The application development workflow coordinates `.rsx` client
 and SSR compilation, native server startup, WASM/`wasm-bindgen` asset
 generation, file watching, structured diagnostics, a browser error overlay,
-full reload, and root-scoped hot replacement. `cargo run` is the required
-scaffold entry point; `cargo solarix dev` may expose the same workflow as a
-standalone command.
+full reload, and root-scoped hot replacement. `cargo run` is the only
+canonical scaffold entry point after `solarix new` or `solarix init`.
 
 ### 9.5 Does v0.2.0 preserve arbitrary application state during HMR?
 
 **Decision: NO.** Hot replacement disposes the old root and constructs a new
 one. Component identity, keyed item identity, private signals, and arbitrary
-props are not preserved. Only explicitly registered serializable development
-state may cross the replacement boundary.
+props are not preserved. There is no automatic HMR state serialization in
+v0.2.0.
 
 ### 9.6 What happens when a rebuild fails?
 
@@ -447,6 +446,45 @@ state may cross the replacement boundary.
 development-only browser overlay receive structured diagnostics. Partial
 assets are never published, and a failed generation cannot activate listeners,
 effects, or a partially hydrated root.
+
+### 9.7 How many new packages are introduced?
+
+**Decision:** Exactly one: `solarix-cli`. It contains the host-only CLI,
+scaffold, supervisor, watcher, server, protocol, diagnostics, reload, and HMR
+modules. The five existing packages are not split further.
+
+### 9.8 How are client and SSR processes served?
+
+**Decision:** `solarix-cli` owns the public loopback port. The generated native
+SSR application runs as a health-checked child on an internal port. The
+supervisor swaps the active child after a successful build and then terminates
+the old child.
+
+### 9.9 What is the development protocol?
+
+**Decision:** Browser events use versioned JSON with the
+`solarix-dev/v1` protocol, generation IDs, asset URLs, hashes, reconnect
+state, and explicit build/HMR/reload/diagnostic message types.
+
+### 9.10 What is the HMR guarantee?
+
+**Decision:** HMR replaces the root without a page navigation. It does not
+preserve component identity, list identity, signals, memos, props, `Children`,
+or arbitrary state. Client-only changes use root HMR; SSR or HTML-shell changes
+use full reload. Failed HMR falls back to full reload.
+
+### 9.11 How are generated Rust errors displayed?
+
+**Decision:** The compiler provides a generated-Rust-to-`.rsx` source map.
+Machine-readable Rust diagnostics are remapped when possible; unmapped errors
+retain their generated location and are labeled accordingly. Overlay content
+is rendered as text, never raw HTML.
+
+### 9.12 Which version is released together?
+
+**Decision:** `solarix`, `solarix-reactivity`, `solarix-dom`, `solarix-ssr`,
+`solarix-compiler`, and `solarix-cli` use synchronized
+`0.2.0-alpha.1`/`0.2.0` versions to prevent compiler/runtime incompatibility.
 
 ---
 

@@ -66,6 +66,12 @@ active. A failed construction or hydration leaves no partially active new
 root. The development bridge MUST NOT retarget old effects to new DOM nodes or
 reuse stale slot handles.
 
-Root replacement does not preserve component identity, keyed list identity, or
-arbitrary signal values. Only explicitly registered serializable development
-state may cross the replacement boundary.
+Root replacement does not preserve component identity, keyed list identity,
+signals, memos, props, `Children`, or arbitrary application state. No state
+crosses the replacement boundary in v0.2.0.
+
+The v0.2.0 development contract does not provide automatic state
+serialization; signals, memos, props, `Children`, component identity, and list
+identity are recreated on replacement. The generated client bootstrap exposes
+`mount`, `hydrate`, and `dispose` operations through `wasm-bindgen`, and the
+development bridge must call `dispose` before loading the next generation.

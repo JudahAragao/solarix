@@ -33,7 +33,8 @@ Read in that order. MUST/MUST NOT are normative.
 
 These specs do not add fragments, keyed reconciliation, spread props, `rsx!`, streaming SSR, Suspense, routing, global state, or multithreaded execution.
 
-The v0.2.0 development contract adds a host-side workflow that coordinates
+The v0.2.0 development contract adds one host-only package, `solarix-cli`, and
+a one-package consumer scaffold. It coordinates
 `.rsx` compilation, native SSR, WASM/`wasm-bindgen` assets, a local HTTP
 server, file watching, browser diagnostics, reload, and root-scoped hot
 replacement. It does not change the runtime guarantees released in v0.1.0.
@@ -56,6 +57,11 @@ rejection. The compiler, runtime, range, SSR and hydration suites remain
 limited to the documented subset. See `IMPLEMENTATION_PLAN.md` and
 `RELEASE_NOTES.md` for the milestone plan and release limitations.
 
+The v0.2.0 development workflow is contractually defined but not yet
+implemented. Its first coordinated release is planned as
+`0.2.0-alpha.1` for the six packages, followed by `0.2.0` after the scaffold,
+watcher, server, protocol, browser, and production-exclusion gates pass.
+
 ## Structure
 
 ```
@@ -64,10 +70,32 @@ crates/solarix-dom         # clone_template, DOM navigation, events (web-sys)
 crates/solarix-compiler    # CLI solarix-c: .rsx -> .rs (client + server)
 crates/solarix-ssr         # HTML string generation on the server
 crates/solarix             # meta-crate (re-exports)
+crates/solarix-cli         # planned v0.2.0 host-only dev tooling
 examples/counter-client    # generated WASM counter vertical slice
 examples/counter-ssr       # generated native SSR vertical slice
 examples/ssr-axum          # ui/server/client workspace layout
 ```
+
+## v0.2.0 development workflow
+
+Create a simple one-package application:
+
+```bash
+cargo install solarix-cli --version 0.2.0-alpha.1 --locked
+solarix new minha-app
+cd minha-app
+cargo run
+```
+
+The generated application owns the compiler/build process, native SSR child,
+WASM assets, local HTTP server, watcher, browser overlay, reload, and
+root-scoped HMR. HMR disposes the old root and mounts the new generation; it
+does not preserve arbitrary signals, props, component identity, list identity,
+or `Children`.
+
+See `DEV_SERVER_SPEC.md`, `MIGRATION_GUIDE_v0.2.0.md`, and
+`RELEASE_NOTES_v0.2.0.md` for the complete development contract and release
+status.
 
 ## Examples (`.rsx` input)
 

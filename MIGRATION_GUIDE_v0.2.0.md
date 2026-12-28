@@ -11,13 +11,17 @@ separately. v0.2.0 centralizes those steps in the development process.
 The target consumer workflow is:
 
 ```bash
+cargo install solarix-cli --version 0.2.0-alpha.1 --locked
+solarix new minha-app
+cd minha-app
 cargo run
 ```
 
-The equivalent standalone command may be exposed as:
+For an existing application, initialize the one-package scaffold with:
 
 ```bash
-cargo solarix dev
+solarix init
+cargo run
 ```
 
 ## What remains unchanged
@@ -31,14 +35,16 @@ cargo solarix dev
 
 ## Development behavior
 
-The watcher rebuilds the application after source changes. Successful builds
-reload or replace the browser root. Failed builds keep the last known-good
-application visible and show diagnostics in the terminal and browser overlay.
+The watcher rebuilds the application after source changes. Successful client
+builds replace the browser root without page navigation. SSR or document-shell
+changes use a full reload after the new native SSR child is healthy. Failed
+builds keep the last known-good application visible and show diagnostics in the
+terminal and browser overlay.
 
 Root-level HMR does not preserve arbitrary signals or component identity. State
-that must cross a replacement must be explicitly registered through the
-development state boundary defined by the implementation; private runtime
-introspection is not supported.
+is not preserved in v0.2.0: signals, memos, props, `Children`, list identity,
+and component identity are all recreated. Private runtime introspection and
+automatic HMR state serialization are not supported.
 
 ## Pending implementation
 

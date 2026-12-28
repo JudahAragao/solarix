@@ -718,22 +718,42 @@ The exact sharing strategy must avoid compiling a WASM-only `DomNode` component 
 ### 11.4 v0.2.0 development workflow
 
 The v0.2.0 development workflow is specified in `DEV_SERVER_SPEC.md` and is
-implemented as host-side tooling around the existing compiler and runtimes.
-The required path is:
+implemented as one new host-only package, `solarix-cli`, around the existing
+compiler and runtimes. No watcher, overlay, server, or protocol crates are
+created. The required consumer path is:
 
 ```text
+cargo install solarix-cli
+        ↓
+solarix new app
+        ↓
+cargo run
+        ↓
 .rsx → client/SSR Rust → native/WASM builds → wasm-bindgen → local HTTP server
 ```
 
+The scaffold is one Cargo package with `src/app.rsx`, target-aware
+`src/client.rs` and `src/server.rs`, a generated `solarix-dev` host binary,
+`public/index.html`, and `solarix.toml`. The existing three-crate SSR/client
+workspace remains supported as an advanced layout but is not the default.
+
 The workflow must provide:
 
-- `cargo run` startup for the consumer development server;
+- `solarix new` and `solarix init` scaffolding;
+- `cargo run` startup as the only canonical post-scaffold development command;
+- exactly one new package, `solarix-cli`;
 - automatic compilation of client and SSR outputs from one source generation;
+- an internal health-checked SSR child behind a public supervisor port;
+- automatic WASM and `wasm-bindgen` browser asset generation;
 - a debounced watcher for `.rsx`, Rust, Cargo, build, and configuration files;
-- atomic publication of browser assets and suppression of stale builds;
-- structured terminal diagnostics and a browser error overlay;
+- generation IDs, hashes, manifests, atomic asset publication, and stale-build
+  suppression;
+- structured terminal diagnostics with generated-Rust-to-`.rsx` source mapping;
+- a development-only browser error overlay rendered as safe text;
+- the versioned `solarix-dev/v1` JSON WebSocket protocol;
 - full page reload as a reliable fallback;
-- root-scoped hot replacement with deterministic disposal;
+- root-scoped hot replacement with deterministic disposal and no automatic state
+  preservation;
 - explicit production exclusion for watcher, diagnostics, reload, and HMR.
 
 The workflow must not add a Virtual DOM, keyed reconciliation, implicit state
@@ -800,6 +820,26 @@ wasm-pack test --headless --chrome
 
 If a browser runner is unavailable in a local environment, CI must run the browser test. A release cannot claim the browser acceptance criterion passed solely from native tests.
 
+### 12.6 v0.2.0 development workflow gates
+
+The v0.2.0 gate must execute the generated one-package scaffold, not only
+unit-test internal modules. It must verify:
+
+- `solarix new` creates a project and `cargo run` starts it;
+- client and SSR are generated from one `.rsx` source;
+- WASM and `wasm-bindgen` assets are generated without a manual
+  `wasm-bindgen` installation;
+- configuration errors, compiler errors, Rust errors, linker errors, server
+  errors, and watcher errors reach the terminal and overlay;
+- source diagnostics map generated Rust back to `.rsx` when possible;
+- WebSocket reconnect and generation ordering work;
+- a client-only change uses root HMR;
+- an SSR change swaps the internal SSR child and performs full reload;
+- failed builds preserve the active generation;
+- old root effects, listeners, ranges, callbacks, and handles are disposed;
+- production output does not expose watcher, WebSocket, overlay, or source
+  diagnostics.
+
 ## 13. Milestones
 
 | Milestone | Deliverables | Exit criteria |
@@ -808,7 +848,7 @@ If a browser runner is unavailable in a local environment, CI must run the brows
 | M2 — Compiler | parser, validator, CLI, client/SSR codegen | Snapshot suite passes for all v0.1.0 syntax; unsupported syntax produces diagnostics |
 | M3 — SSR and hydration | `solarix-ssr`, state collector, marker protocol, Axum example | Server HTML hydrates existing nodes without duplication; event interaction works |
 | M4 — Examples and release | examples, docs, CI, crate metadata | All quality gates pass; docs and examples match this contract; tag `v0.1.0` |
-| M5 — Development workflow | host runner, watcher, assets, diagnostics, reload and root HMR | `DEV_SERVER_SPEC.md` tests pass; `cargo run` serves a working browser app and failed builds preserve the last known-good generation |
+| M5 — Development workflow | `solarix-cli`, scaffold, watcher, assets, diagnostics, reload and root HMR | `DEV_SERVER_SPEC.md` and scaffold E2E tests pass; `cargo run` serves a working browser app and failed builds preserve the last known-good generation |
 
 Dates are intentionally omitted. Milestones are complete only when their exit criteria pass, not when a calendar estimate expires.
 
@@ -834,18 +874,24 @@ Dates are intentionally omitted. Milestones are complete only when their exit cr
 
 ## 15. v0.2.0 development checklist
 
+- [ ] Exactly one new package, `solarix-cli`, contains all host development tooling.
+- [ ] `solarix new` creates a one-package consumer scaffold.
+- [ ] `solarix init` initializes an existing consumer application.
 - [ ] Development server starts from the consumer application with `cargo run`.
 - [ ] One `.rsx` source produces client and native SSR generations.
 - [ ] WASM and `wasm-bindgen` assets are published atomically.
+- [ ] The public supervisor swaps a healthy SSR child without changing its port.
 - [ ] File watcher debounces changes and rejects stale build publication.
-- [ ] Compiler and Rust diagnostics appear in the terminal and browser overlay.
+- [ ] Compiler and Rust diagnostics map to `.rsx` when possible and appear in the browser overlay.
+- [ ] `solarix-dev/v1` WebSocket handshake, reconnect, and generation ordering work.
 - [ ] Full reload works after a successful build.
 - [ ] Root hot replacement disposes the old root before activation.
+- [ ] HMR does not claim component, list, signal, memo, prop, or `Children` identity preservation.
 - [ ] Failed builds preserve the last known-good application.
 - [ ] Development endpoints and diagnostics are excluded from production.
 - [ ] The v0.2.0 release notes and migration guide match the tested behavior.
 
-## 15. Decisions that must not be silently changed
+## 16. Decisions that must not be silently changed
 
 The following are architecture-level decisions for v0.1.0:
 

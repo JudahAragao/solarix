@@ -379,16 +379,31 @@ A future idea may be recorded as a proposal, but it must not enter the implement
 ### 11.1 v0.2.0 development tooling
 
 The v0.2.0 branch is authorized to implement the development workflow in
-`DEV_SERVER_SPEC.md`: a host-side `cargo run` development server, automatic
-client/SSR generation, WASM and `wasm-bindgen` assets, a file watcher,
-structured terminal/browser diagnostics, full reload, and root-scoped hot
-replacement.
+`DEV_SERVER_SPEC.md` with exactly one new package, `solarix-cli`. That
+host-only package contains the scaffold, supervisor, HTTP server, watcher,
+WebSocket protocol, diagnostics, reload, and root-scoped HMR. Do not split
+these responsibilities into additional crates without a new contract
+decision.
+
+The supported consumer path is `solarix new` followed by `cargo run` in the
+generated one-package application. The workflow includes automatic client/SSR
+generation, WASM/`wasm-bindgen` assets, a health-checked native SSR child,
+atomic generations, structured terminal/browser diagnostics, full reload, and
+root-scoped hot replacement.
 
 These features are development tooling and do not relax the v0.1.0 runtime
 invariants. In particular, hot replacement must dispose the old root before
 activating the new one, must not introduce a Virtual DOM or keyed
-reconciliation, and must not preserve arbitrary signals by inspecting private
-runtime state.
+reconciliation, and must not preserve arbitrary signals, memos, props,
+component identity, list identity, or `Children` by inspecting private runtime
+state. There is no automatic HMR state serialization in v0.2.0.
+
+The development event protocol is versioned JSON `solarix-dev/v1`. The browser
+bootstrap exposes `mount`, `hydrate`, and `dispose`, and hydration remains
+strict. A failed build preserves the active generation; a failed HMR falls
+back to full reload. The browser may retain an internal compiled WASM module,
+but no old instance, closure, listener, effect, range, or root reference may
+remain active.
 
 ## 12. Mandatory workflow
 
@@ -450,6 +465,19 @@ Before considering v0.1.0 ready, tests must exist for:
 - Marker parity and determinism between SSR and client.
 - Hydration with missing, duplicate, reordered markers, incorrect types, and extra nodes.
 - Hydration failure without active listeners or duplicated DOM.
+
+Before considering v0.2.0 ready, tests must also exist for:
+
+- `solarix new`, `solarix init`, and scaffolded `cargo run` startup;
+- one-source client/SSR generation and atomic asset publication;
+- watcher debounce, stale-generation suppression, and clean shutdown;
+- native SSR child health checks and process swapping;
+- `solarix-dev/v1` WebSocket handshake, reconnect, and ordering;
+- generated-Rust-to-`.rsx` source mapping for Rust diagnostics;
+- browser overlay, full reload, root HMR, and HMR fallback;
+- disposal of old effects, listeners, ranges, callbacks, and root handles;
+- production exclusion of watcher, WebSocket, overlay, reload, HMR, and source
+  diagnostics.
 
 ## 14. Contract changes
 

@@ -37,7 +37,8 @@ Read in that order. MUST/MUST NOT are normative.
 
 These specs do not add fragments, keyed reconciliation, spread props, `rsx!`, streaming SSR, Suspense, routing, global state, or multithreaded execution.
 
-The v0.2.0 development contract adds a host-side workflow that coordinates
+The v0.2.0 development contract adds one host-only package, `solarix-cli`, and
+a one-package consumer scaffold. It coordinates
 `.rsx` compilation, native SSR, WASM/`wasm-bindgen` assets, a local HTTP
 server, file watching, browser diagnostics, reload, and root-scoped hot
 replacement. It does not change the runtime guarantees released in v0.1.0.
@@ -60,6 +61,11 @@ rejection. The compiler, runtime, range, SSR and hydration suites remain
 limited to the documented subset. See `IMPLEMENTATION_PLAN.md` and
 `RELEASE_NOTES.md` for the milestone plan and release limitations.
 
+The v0.2.0 development workflow is contractually defined but not yet
+implemented. Its first coordinated release is planned as
+`0.2.0-alpha.1` for the six packages, followed by `0.2.0` after the scaffold,
+watcher, server, protocol, browser, and production-exclusion gates pass.
+
 ## Structure
 
 ```
@@ -68,10 +74,32 @@ crates/solarix-dom         # clone_template, DOM navigation, events (web-sys)
 crates/solarix-compiler    # CLI solarix-c: .rsx -> .rs (client + server)
 crates/solarix-ssr         # HTML string generation on the server
 crates/solarix             # meta-crate (re-exports)
+crates/solarix-cli         # planned v0.2.0 host-only dev tooling
 examples/counter-client    # generated WASM counter vertical slice
 examples/counter-ssr       # generated native SSR vertical slice
 examples/ssr-axum          # ui/server/client workspace layout
 ```
+
+## v0.2.0 development workflow
+
+Create a simple one-package application:
+
+```bash
+cargo install solarix-cli --version 0.2.0-alpha.1 --locked
+solarix new minha-app
+cd minha-app
+cargo run
+```
+
+The generated application owns the compiler/build process, native SSR child,
+WASM assets, local HTTP server, watcher, browser overlay, reload, and
+root-scoped HMR. HMR disposes the old root and mounts the new generation; it
+does not preserve arbitrary signals, props, component identity, list identity,
+or `Children`.
+
+See `DEV_SERVER_SPEC.md`, `MIGRATION_GUIDE_v0.2.0.md`, and
+`RELEASE_NOTES_v0.2.0.md` for the complete development contract and release
+status.
 
 ## Examples (`.rsx` input)
 
@@ -248,7 +276,7 @@ activation.
 9. SSR and client share AST traversal, slot IDs, and marker semantics.
 10. Hydration reuses existing DOM and reports mismatches.
 
-## 3. Additional release gates
+## 3. v0.1.0 additional release gates
 
 - Parser ambiguity fixtures for `<`, generics, turbofish, closures, macros, strings, comments, and lifetimes.
 - Compile-fail tests for moved/reused props and duplicate `Children` consumption.
@@ -263,7 +291,7 @@ activation.
 
 Any MUST-level change requires updating the relevant spec, plan, questionnaire, examples, and tests in one change set.
 
-## 3. v0.2.0 development workflow
+## 4. v0.2.0 development workflow
 
 The v0.2.0 branch adds a development workflow without changing the v0.1.0
 rendering architecture. `DEV_SERVER_SPEC.md` is normative for the host
@@ -272,26 +300,35 @@ replacement.
 
 The following rules are fixed for v0.2.0:
 
-1. `cargo run` in the application scaffold starts a host-side development
-   server; it does not attempt to execute WASM as a native binary.
-2. The same `.rsx` source is compiled for native SSR and the WASM client by
+1. Only one new package is added: `solarix-cli`. Watcher, server, overlay,
+   protocol, reload, and HMR remain modules in that host-only package.
+2. `solarix new` creates a one-package consumer scaffold and `cargo run` is
+   the only canonical development command after scaffolding.
+3. The same `.rsx` source is compiled for native SSR and the WASM client by
    the same compiler generation.
-3. A failed build never replaces the last known-good generation with partial
-   assets.
-4. Diagnostics are structured, source-located where possible, and visible in
-   both the terminal and a development-only browser overlay.
-5. Reload and hot replacement dispose the old root scope before activating the
-   new generation. No stale listener, effect, range, callback, or WASM bridge
-   may remain active.
-6. v0.2.0 hot replacement is root-scoped. It does not promise component
-   identity, keyed item identity, or automatic preservation of arbitrary
-   signals and props.
-7. Development endpoints and diagnostics are excluded from production builds
-   and bind to loopback by default.
+4. A failed build never replaces the last known-good generation with partial
+   assets. Generations are hashed and published atomically.
+5. Diagnostics are structured, source-located where possible through a
+   generated-Rust-to-`.rsx` map, and visible in both terminal and overlay.
+6. The public supervisor owns the public port and swaps a health-checked SSR
+   child on an internal loopback port.
+7. Reload and hot replacement dispose the old root scope before activating the
+   new generation. No stale listener, effect, range, callback, or WASM
+   instance may remain active.
+8. v0.2.0 hot replacement is root-scoped and does not preserve component
+   identity, list identity, signals, memos, props, `Children`, or arbitrary
+   state. There is no automatic HMR state serialization.
+9. Development uses the versioned `solarix-dev/v1` JSON WebSocket protocol.
+10. Development endpoints and diagnostics are excluded from production builds
+    and bind to loopback by default, with an explicit token for the WebSocket.
+11. The browser bootstrap exposes `mount`, `hydrate`, and `dispose`; hydration
+    remains strict and never activates a partial root.
 
-The package release remains `0.1.0` until the implementation, tests, and
-release gates for the new contract pass. A versioned `0.2.0-alpha` release is
-the first appropriate publication for the development workflow.
+The first coordinated package release is `0.2.0-alpha.1` for all six packages,
+followed by `0.2.0` after the complete v0.2.0 release gates pass. The browser
+may retain an internal compiled WASM module; only active instances, closures,
+listeners, effects, and root references are required to become inactive and
+unreachable from the application.
 
 ---
 # Document: COMPILER_SPEC.md
@@ -381,6 +418,11 @@ Type-level result categories (for example, type mismatches, trait bounds) are le
 
 Comparison vs markup; generics/turbofish; nested closures; raw strings with hashes; char vs lifetime; nested comments; macros; `if`/`match`; qualified components; mismatched tags; void elements; duplicate props; deterministic client/SSR IDs; compile-pass and compile-fail fixtures.
 
+The v0.2.0 compiler gate additionally verifies that generated Rust source maps
+preserve the originating `.rsx` file and span for compiler diagnostics and
+remap machine-readable `rustc` diagnostics when the generated location has a
+mapping.
+
 Full Rust parsing, macro expansion, arbitrary markup positions, fragments, spreads, and automatic ambiguity recovery are deferred.
 
 ## 9. v0.2.0 development integration
@@ -394,6 +436,14 @@ The development build MUST compile the same source generation for both
 `Target::Client` and `Target::Ssr`. Compiler diagnostics are forwarded to the
 development diagnostic protocol with their original file, span, code, and
 message. A compiler failure MUST stop publication of that build generation.
+
+For development diagnostics, the compiler MUST also be able to produce a
+source map associating generated Rust line/column ranges with the original
+`.rsx` file and span. The existing string-returning compile API remains
+available; an artifact API or sidecar map may provide the generated source map
+without changing ordinary consumer code. Rust diagnostics are remapped through
+this map when possible. An unmapped diagnostic retains its generated Rust
+location and is labeled as generated-code output.
 
 The watcher and development server are not parser extensions. Development
 mode MUST NOT broaden markup entry positions, accept unsupported syntax, or
@@ -688,9 +738,15 @@ active. A failed construction or hydration leaves no partially active new
 root. The development bridge MUST NOT retarget old effects to new DOM nodes or
 reuse stale slot handles.
 
-Root replacement does not preserve component identity, keyed list identity, or
-arbitrary signal values. Only explicitly registered serializable development
-state may cross the replacement boundary.
+Root replacement does not preserve component identity, keyed list identity,
+signals, memos, props, `Children`, or arbitrary application state. No state
+crosses the replacement boundary in v0.2.0.
+
+The v0.2.0 development contract does not provide automatic state
+serialization; signals, memos, props, `Children`, component identity, and list
+identity are recreated on replacement. The generated client bootstrap exposes
+`mount`, `hydrate`, and `dispose` operations through `wasm-bindgen`, and the
+development bridge must call `dispose` before loading the next generation.
 
 ---
 # Document: DYNAMIC_RANGES_AND_LISTS_SPEC.md
@@ -853,6 +909,12 @@ Development reload and hot replacement do not change the hydration guarantee:
 the browser still adopts existing server nodes, never clones a second tree,
 and never silently repairs a mismatched subtree.
 
+For the v0.2.0 workflow, the public development supervisor owns the public
+HTTP port and may proxy to a health-checked native SSR child on an internal
+loopback port. After a successful SSR build it switches to the new child before
+stopping the old one. The browser receives a full reload when the SSR output or
+document shell changes; client-only changes may use root-scoped HMR.
+
 ---
 # Document: MEMORY_LIFECYCLE_SPEC.md
 # Memory and Component Lifecycle Specification
@@ -914,243 +976,626 @@ Nested teardown; repeated dispose; parent-before-child; disposal while queued/du
 # Document: DEV_SERVER_SPEC.md
 # Solarix v0.2.0 — Development Server and Build Workflow Specification
 
-**Status:** normative development contract for the `v0.2.0` branch. The
-runtime crates remain `0.1.0` until the implementation and release gates pass.
+**Status:** normative contract for the `v0.2.0` development branch. The
+v0.1.0 runtime contract remains the baseline. The features in this document
+are not implemented until their release gates pass.
 
 ## 1. Purpose
 
-The v0.2.0 development workflow makes a Solarix application usable locally
-with one command while preserving the v0.1.0 runtime architecture:
+The v0.2.0 workflow makes a Solarix application usable locally with one
+command while preserving the runtime architecture:
 
-- `.rsx` is still compiled to ordinary Rust;
+- `.rsx` is compiled into ordinary Rust;
 - `rustc` remains responsible for Rust syntax, types, ownership, and borrows;
-- the client still uses the real browser DOM;
-- SSR still renders native HTML;
-- there is still no Virtual DOM, tree diff, or implicit component re-execution.
+- the client uses the real browser DOM through WASM;
+- SSR renders native HTML;
+- there is no Virtual DOM, tree diff, or implicit component re-execution.
 
-The development workflow coordinates compilation, asset generation, SSR, the
-local HTTP server, browser diagnostics, reload, and root-level hot replacement.
-It is development tooling, not a production runtime guarantee.
+The workflow coordinates `.rsx` compilation, native SSR, WASM assets,
+`wasm-bindgen`, an HTTP server, file watching, browser diagnostics, reload,
+and root-scoped hot replacement. It is development tooling and is not a
+production runtime guarantee.
 
-## 2. Consumer experience
+## 2. Package architecture
 
-The generated or documented consumer application MUST support:
+Solarix keeps the five existing packages:
+
+| Package | Responsibility |
+|---|---|
+| `solarix` | Runtime facade and target-aware re-exports |
+| `solarix-reactivity` | Signals, effects, memos, scheduler, and disposal |
+| `solarix-dom` | WASM DOM, hydration, events, scopes, and ranges |
+| `solarix-ssr` | Native HTML, escaping, markers, and explicit state |
+| `solarix-compiler` | Deterministic `.rsx` to `.rs` compiler and `solarix-c` |
+
+Only one new package is added:
+
+```text
+solarix-cli
+```
+
+`solarix-cli` contains the CLI, scaffold generator, development supervisor,
+watcher, HTTP server, WebSocket bridge, diagnostics overlay protocol, asset
+pipeline, reload, and HMR. These are modules inside one host-only package;
+there are no separate watcher, overlay, server, or protocol crates.
+
+`solarix-compiler` remains focused on compilation. Development-server
+dependencies must not be added to the runtime crates or transitively to the
+`solarix` facade.
+
+## 3. Consumer experience
+
+The official first-use workflow is:
+
+```bash
+cargo install solarix-cli --version 0.2.0-alpha.1 --locked
+solarix new minha-app
+cd minha-app
+cargo run
+```
+
+After the scaffold is created, the normal development command is only:
 
 ```bash
 cargo run
 ```
 
-from the application root. The command MUST start a host-side development
-process, bind by default to `127.0.0.1`, and print the local URL. The default
-port MAY be configured, but a failed bind MUST be reported with an actionable
-error instead of silently selecting an unknown port.
-
-The standalone CLI MAY expose the equivalent command:
+For an existing application, the equivalent initialization command is:
 
 ```bash
-cargo solarix dev
+solarix init
+cargo run
 ```
 
-`cargo run` and `cargo solarix dev` MUST use the same build protocol and
-diagnostic format. A project that does not use the generated application
-scaffold MAY provide its own host binary, but it must not need to duplicate the
-compiler, watcher, asset, or browser-reload protocol.
+The scaffold is the supported way to make `cargo run` start the Solarix
+development workflow. `cargo solarix dev` is not a required command or a
+second canonical workflow in v0.2.0.
 
-## 3. Development process architecture
+`cargo run` MUST start a host-side process, bind by default to
+`127.0.0.1:3000`, print the URL, and remain running until explicitly stopped.
+A failed bind MUST produce an actionable error and must not silently choose an
+unknown port.
 
-The host development process has these explicit responsibilities:
+## 4. Default consumer layout
 
-1. **Supervisor:** owns shutdown, child processes, build generations, and
-   failure reporting.
-2. **Compiler stage:** compiles every changed `.rsx` source for the requested
-   client and SSR targets.
-3. **Rust/WASM stage:** compiles the generated client crate for
-   `wasm32-unknown-unknown`.
-4. **Binding stage:** runs the matching `wasm-bindgen` transformation and
-   produces browser-loadable JavaScript and WASM assets.
-5. **SSR stage:** builds or reloads the native server representation used for
-   the initial HTML response.
-6. **HTTP server:** serves the HTML, JavaScript, WASM, source diagnostics, and
-   the development event endpoint.
-7. **Browser bridge:** receives build success/failure events and performs a
-   full reload or root-level hot replacement.
-
-Each successful build receives a monotonically increasing generation ID. A
-browser MUST ignore events from an older generation.
-
-## 4. Build pipeline
-
-For a source change, the supervisor MUST execute the following logical stages:
+`solarix new` generates one Cargo package, not a three-crate workspace:
 
 ```text
-.rsx / Rust / Cargo inputs
-        ↓
-solarix compiler: client + SSR generated Rust
-        ↓
-rustc: native SSR + wasm32 client
-        ↓
-wasm-bindgen: browser JS + .wasm
-        ↓
-atomic asset publication
-        ↓
-reload or hot replacement event
+minha-app/
+├── Cargo.toml
+├── solarix.toml
+├── public/
+│   └── index.html
+└── src/
+    ├── main.rs
+    ├── app.rsx
+    ├── client.rs
+    ├── server.rs
+    └── generated/
 ```
 
-The client and SSR outputs MUST originate from the same supported `.rsx`
-source and compiler version. A failed stage MUST NOT publish a partial
-generation or replace the last known-good browser assets.
+The generated `Cargo.toml` has a default host binary named `solarix-dev` and
+uses the `solarix-cli` library. `src/main.rs` is the generated host runner;
+the consumer does not implement the supervisor manually.
 
-Generated files MUST be placed in a build-owned directory. A failed build may
-leave diagnostics there, but it MUST NOT overwrite user-authored source or
-claim that the failed generation is runnable.
+The generated host entrypoint calls the CLI library's stable runner entrypoint
+with the application root and command-line arguments. The exact generated
+shape is:
 
-The build integration MUST declare file dependencies for `.rsx`, Rust source,
-`Cargo.toml`, `Cargo.lock`, `build.rs`, the Solarix configuration, and compiler
-inputs. It MUST avoid rebuilding solely because an output file was regenerated.
+```rust
+fn main() -> Result<(), solarix_cli::DevError> {
+    solarix_cli::run_from_env()
+}
+```
+
+The generated manifest sets `default-run = "solarix-dev"`, keeps the client
+library target available for `wasm32-unknown-unknown`, and declares
+`solarix-cli` only for the host runner. The scaffold owns these details so a
+consumer does not manually wire a second server binary.
+
+`app.rsx` is the shared UI source. `client.rs` and `server.rs` are target-aware
+entry modules generated by the scaffold. `src/generated/` is build-owned and
+must not be hand-edited. The existing `ui/server/client` workspace remains a
+supported advanced layout, but it is not the default consumer experience.
 
 ## 5. Development configuration
 
-The initial configuration file is `solarix.toml`. Defaults are equivalent to:
+The generated configuration is:
 
 ```toml
+[app]
+source = "src/app.rsx"
+root = "app"
+ssr = true
+
 [dev]
 host = "127.0.0.1"
 port = 3000
 open = false
 reload = true
 hmr = true
+debounce_ms = 150
 ```
 
-Unknown configuration keys MUST produce a diagnostic. Configuration values
-must not change the structural contract of a component silently. In
-particular, enabling development mode cannot enable fragments, keyed
-reconciliation, implicit cloning, or a different hydration protocol.
+Configuration decisions:
 
-## 6. File watcher
+- `app.source` identifies the single v0.2.0 `.rsx` entrypoint;
+- `app.root` identifies the DOM element ID used by mount/hydration;
+- `app.ssr = true` enables SSR and strict hydration;
+- `app.ssr = false` enables client-only mounting;
+- `dev.open = true` may open the browser automatically;
+- `dev.port = 0` is not supported because the URL must be predictable;
+- the default debounce is 150 milliseconds;
+- unknown keys MUST produce a configuration diagnostic;
+- configuration MUST NOT enable fragments, keyed reconciliation, implicit
+  clones, or a different hydration protocol.
+
+The generated runner accepts equivalent command-line overrides:
+
+```bash
+cargo run -- --port 8080
+cargo run -- --no-hmr
+cargo run -- --open
+```
+
+## 6. Development process
+
+`solarix-cli` is the public supervisor and has these responsibilities:
+
+1. Read and validate `solarix.toml`.
+2. Resolve the application package and source entrypoint.
+3. Watch source and build inputs.
+4. Assign a build generation.
+5. Compile the client and SSR outputs from the same `.rsx` source.
+6. Build the native SSR process.
+7. Build the WASM client and run `wasm-bindgen`.
+8. Publish a complete generation atomically.
+9. Serve HTML, assets, and the development WebSocket.
+10. Notify the browser of success or failure.
+11. Reload or hot-replace the root.
+12. Shut down child processes and sockets deterministically.
+
+The public development server owns the public port. The generated native SSR
+application runs as a child on an internal loopback port. After a successful
+SSR rebuild, the supervisor starts the new child, performs a health check,
+atomically switches the proxy to it, and then stops the old child. This avoids
+public port conflicts and preserves the URL during rebuilds.
+
+## 7. Build pipeline and generations
+
+For every source generation the logical pipeline is:
+
+```text
+.rsx / Rust / Cargo inputs
+        ↓
+Solarix compiler: client + SSR Rust
+        ↓
+native SSR build + wasm32 client build
+        ↓
+wasm-bindgen browser bindings
+        ↓
+manifest and content hashes
+        ↓
+atomic generation publication
+        ↓
+reload or root HMR
+```
+
+The same `.rsx` source, compiler version, marker protocol, and compiler
+options MUST be used for client and SSR. The supervisor may call the compiler
+library or `solarix-c`, but both paths MUST produce equivalent output.
+
+Generated artifacts are stored under:
+
+```text
+target/solarix/dev/generations/<generation>/
+```
+
+Each complete generation contains:
+
+```text
+app.js
+app_bg.wasm
+manifest.json
+diagnostics.json
+```
+
+The supervisor writes to a temporary generation, validates all stages, and
+renames it into the active generation only after success. A failed stage MUST
+NOT publish partial files or overwrite user-authored source.
+
+Each successful generation has a monotonically increasing ID and content
+hashes. A stale build can finish, but it MUST NOT publish after a newer
+generation has been accepted.
+
+## 8. WASM and `wasm-bindgen`
+
+The CLI uses `wasm-bindgen-cli-support` internally so the consumer does not
+need to install a separate `wasm-bindgen` executable. Its version MUST match
+the `wasm-bindgen` version used by the generated client.
+
+The CLI checks for the `wasm32-unknown-unknown` Rust target. If it is absent,
+the command fails with the exact `rustup target add wasm32-unknown-unknown`
+instruction; it does not silently mutate the user's Rust toolchain.
+
+The generated browser module is loaded by the development bootstrap and is
+never paired with a WASM binary from another generation.
+
+## 9. HTTP routes and HTML
+
+The public development server serves:
+
+```text
+GET /
+GET /__solarix/assets/<generation>/app.js
+GET /__solarix/assets/<generation>/app_bg.wasm
+GET /__solarix/manifest.json
+GET /__solarix/ws
+```
+
+The initial SSR document has this shape:
+
+```html
+<!doctype html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Solarix App</title>
+</head>
+<body>
+    <div id="app"><!-- SSR output and Solarix markers --></div>
+    <script type="module" src="/__solarix/assets/12/app.js"></script>
+</body>
+</html>
+```
+
+The exact application HTML may customize the document shell, but the root ID,
+state payload, markers, and active generation asset URLs MUST be explicit.
+
+The server MUST NOT serve `.rsx`, `.rs`, `Cargo.toml`, `Cargo.lock`, or
+arbitrary files from `target`. Static files are served only from `public/` and
+the active build generation.
+
+## 10. Client bootstrap and root lifecycle
+
+The generated client entry exposes these `wasm-bindgen` operations:
+
+```rust
+#[wasm_bindgen]
+pub fn mount(root_id: &str) -> Result<(), JsValue>;
+
+#[wasm_bindgen]
+pub fn hydrate(root_id: &str) -> Result<(), JsValue>;
+
+#[wasm_bindgen]
+pub fn dispose() -> Result<(), JsValue>;
+```
+
+The generated JavaScript bootstrap calls `hydrate` when SSR is enabled and
+`mount` otherwise. `dispose` releases the active root scope, effects,
+listeners, ranges, callbacks, and DOM references.
+
+The runtime may expose a public root handle in `solarix-dom`; this does not
+create another package. New effects or listeners MUST NOT be attached before
+normal mount or strict hydration validation succeeds.
+
+Hydration still adopts existing DOM objects and never creates a second tree.
+
+## 11. File watcher
+
+The watcher observes:
+
+- `.rsx` files;
+- Rust source;
+- `Cargo.toml` and `Cargo.lock`;
+- `build.rs`;
+- `solarix.toml`;
+- `public/` files.
+
+It ignores:
+
+- `.git`;
+- `target/`;
+- `target/solarix/`;
+- generated files;
+- editor temporary files.
 
 The watcher MUST:
 
-- perform one initial build before serving the application;
-- watch `.rsx`, Rust source, build scripts, Cargo manifests, lockfiles, and
-  `solarix.toml`;
-- ignore `.git`, `target`, generated asset directories, and temporary files;
-- debounce a burst of filesystem events into one build generation;
-- serialize builds so an older build cannot publish after a newer build;
-- preserve the last known-good application while a new build fails;
-- report the changed paths and build generation in the terminal.
+- perform an initial build before serving;
+- debounce a burst of filesystem events;
+- group duplicate events;
+- handle create, modify, rename, and delete events;
+- run at most one build at a time;
+- mark a newer build as pending while an older build is active;
+- compile only the newest pending state after the active build finishes;
+- prevent stale generations from being published;
+- report changed paths and generation IDs;
+- close watchers, sockets, and child processes on normal termination.
 
-The watcher MUST shut down child processes, sockets, and file handles
-deterministically when the host process receives a normal termination signal.
+## 12. Build states and failure behavior
 
-## 7. Diagnostics and browser error overlay
-
-Compiler, Cargo, linker, `wasm-bindgen`, and server errors MUST be normalized
-into a versioned development diagnostic containing, when available:
-
-- phase (`compiler`, `rustc`, `wasm-bindgen`, `server`, or `configuration`);
-- stable error code or tool name;
-- file path and source line/column;
-- source excerpt and caret span;
-- human-readable message;
-- build generation and whether the previous generation remains active.
-
-The development server MUST expose an event stream to the browser. WebSocket
-is the reference transport and the protocol MUST include at least:
+The supervisor states are:
 
 ```text
-build_started { generation }
-build_succeeded { generation, assets }
-build_failed { generation, diagnostics, active_generation }
-reload { generation, reason }
-hmr { generation, module, reason }
+NoBuild
+Building
+Active(generation)
+Failed(active_generation)
+Replacing(generation)
 ```
 
-On `build_failed`, the browser MUST display a development-only overlay with
-the diagnostics and MUST keep the last known-good application interactive when
-possible. The overlay MUST be removable after a later successful build. Error
-messages MUST NOT be injected into SSR HTML or enabled in production builds.
+Rules:
 
-## 8. Reload and hot replacement
+- if the first build fails, the server shows only the development error page;
+- if an active build fails, the previous application remains interactive;
+- a failed HMR attempt falls back to full page reload;
+- a failed full reload leaves the previous active generation available;
+- no failed generation may activate a partial root;
+- the phrase “when possible” is not used as a behavior requirement.
 
-After a successful client build:
+## 13. Versioned WebSocket protocol
 
-- full reload is the fallback and MUST be supported;
-- root-level hot replacement SHOULD be the default when the browser bridge and
-  generated module support it;
-- an event from an older generation MUST be ignored;
-- a replacement MUST dispose the old root scope, effects, listeners, ranges,
-  and callbacks before activating the new root;
-- the old WASM module and JavaScript closures MUST become unreachable after
-  disposal;
-- a failed replacement MUST leave the previous application or a clear error
-  state, never a partially active tree.
+All WebSocket messages are JSON with this envelope:
 
-Hot replacement is deliberately root-scoped in v0.2.0. It MUST NOT promise
-stable component identity, keyed item identity, or preservation of arbitrary
-signals. Explicitly registered serializable development state MAY be restored
-after replacement; automatic serialization of all signals and props remains
-forbidden. This keeps HMR compatible with one-shot `Children`, owner scopes,
-strict hydration, and the no-reconciliation architecture.
+```json
+{
+  "protocol": "solarix-dev/v1",
+  "type": "build_succeeded",
+  "generation": 12,
+  "payload": {}
+}
+```
 
-The browser bridge MUST use an explicit root lifecycle:
+Required message types:
+
+```json
+{
+  "protocol": "solarix-dev/v1",
+  "type": "hello",
+  "generation": 12,
+  "payload": { "hmr": true }
+}
+```
+
+```json
+{
+  "protocol": "solarix-dev/v1",
+  "type": "build_started",
+  "generation": 13,
+  "payload": {}
+}
+```
+
+```json
+{
+  "protocol": "solarix-dev/v1",
+  "type": "build_succeeded",
+  "generation": 13,
+  "payload": {
+    "client_changed": true,
+    "ssr_changed": false,
+    "assets": {
+      "js": "/__solarix/assets/13/app.js",
+      "wasm": "/__solarix/assets/13/app_bg.wasm"
+    }
+  }
+}
+```
+
+```json
+{
+  "protocol": "solarix-dev/v1",
+  "type": "build_failed",
+  "generation": 14,
+  "payload": {
+    "active_generation": 13,
+    "diagnostics": []
+  }
+}
+```
+
+```json
+{
+  "protocol": "solarix-dev/v1",
+  "type": "reload",
+  "generation": 15,
+  "payload": { "reason": "ssr_changed" }
+}
+```
+
+```json
+{
+  "protocol": "solarix-dev/v1",
+  "type": "hmr",
+  "generation": 16,
+  "payload": {
+    "js": "/__solarix/assets/16/app.js",
+    "wasm": "/__solarix/assets/16/app_bg.wasm"
+  }
+}
+```
+
+On connection and reconnection, the browser receives the current generation
+before processing new events. Events with a generation older than the active
+generation are ignored.
+
+## 14. Diagnostics and browser overlay
+
+Every compiler, Cargo, linker, `wasm-bindgen`, server, watcher, and
+configuration error is normalized as:
+
+```json
+{
+  "phase": "compiler",
+  "code": "E-MISMATCHED-TAG",
+  "message": "closing tag does not match opening tag",
+  "file": "src/app.rsx",
+  "line": 8,
+  "column": 5,
+  "end_line": 8,
+  "end_column": 12,
+  "source": "</section>",
+  "generation": 14
+}
+```
+
+The compiler adds a source map from generated Rust spans to original `.rsx`
+spans. The existing compiler API remains available; an artifact API or sidecar
+map may be added for development builds. Rust errors are parsed using a
+machine-readable diagnostic format and remapped when the generated span has a
+source entry. Unmapped errors retain the generated file and location and are
+explicitly labeled as generated-code diagnostics.
+
+The browser overlay:
+
+- exists only in development;
+- renders diagnostic strings as text, never untrusted HTML;
+- displays phase, code, file, line, column, source, and message;
+- allows copying the diagnostic;
+- is removed after a successful build;
+- is not injected into production SSR HTML.
+
+On the first failed build the error page is displayed. After an active
+generation exists, a failed build keeps that application interactive while
+showing the overlay.
+
+## 15. Reload and hot replacement
+
+The v0.2.0 hot replacement contract is root-scoped:
 
 ```text
 active root
-  ↓ dispose
+    ↓ dispose
 old resources released
-  ↓ load/validate new generation
+    ↓ load and validate new JS/WASM generation
 new root mounted or hydrated
+    ↓
+new root active
 ```
 
-It MUST never attach new effects or listeners before the new root has passed
-its normal construction and hydration validation.
+The replacement MUST dispose the old root before activating the new root. It
+must release effects, listeners, ranges, callbacks, owner scopes, and DOM
+references. A failed replacement MUST NOT leave a partially active new tree.
 
-## 9. SSR and browser bootstrap
+The old WASM instance, generated JavaScript closures, listeners, effects, and
+root references MUST no longer execute after disposal. The browser may retain
+an internal compiled `WebAssembly.Module`; module memory reclamation is not a
+Solarix-observable guarantee.
 
-The development server MAY render the initial document through native SSR. If
-SSR is enabled, the response MUST include the versioned state payload and
-markers required by the existing hydration contract. The client MUST hydrate
-the existing DOM rather than create a second tree.
+The v0.2.0 HMR mode does not preserve:
 
-If SSR is disabled, the browser bootstrap MUST mount into an explicit root
-container. The two modes MUST be explicit in configuration; the client MUST
-not guess based on whether a DOM node happens to be present.
+- component identity;
+- keyed list identity;
+- signals or memos;
+- props;
+- `Children` payloads;
+- arbitrary application state.
 
-The browser bootstrap MUST load only assets from the active build generation.
-Asset publication is atomic, and cache-busting MUST prevent a new JavaScript
-module from pairing with an older WASM binary.
+There is no automatic state serialization or private-runtime introspection in
+v0.2.0. Client-only changes use root HMR. SSR or HTML-shell changes use full
+page reload after the new SSR child is healthy. A failed HMR falls back to
+full reload.
 
-## 10. Security and production boundaries
+## 16. Security and production boundaries
 
-Development mode binds to loopback by default. Binding to a non-loopback
-address requires explicit configuration and a visible warning. The diagnostic
-event endpoint MUST not be exposed accidentally by a production server.
+Development mode binds to loopback by default. Remote binding requires an
+explicit `allow_remote = true`, prints a warning, validates the request
+origin, and requires a per-process random WebSocket token embedded in the
+generated HTML.
 
-The error overlay, watcher, WebSocket endpoint, automatic reload, and HMR are
-development-only features. Production builds MUST be able to exclude them and
-must not expose compiler source paths or internal diagnostics to end users.
+The watcher, WebSocket, overlay, reload, HMR, source diagnostics, and local
+paths are development-only. Production builds exclude them through the
+host-only CLI boundary and must not expose compiler source paths or internal
+diagnostics.
 
-## 11. Required v0.2.0 tests
+## 17. Dependencies and versions
 
-The implementation is not complete until tests cover:
+The development-only dependencies are confined to `solarix-cli`. Candidate
+dependencies include Tokio, Axum, `notify`, Serde, `serde_json`, hashing, and
+`wasm-bindgen-cli-support`. Each dependency MUST be checked for license,
+maintenance, Rust 2024 compatibility, native/WASM impact, and size before
+addition.
 
-- initial build and `cargo run` server startup;
-- client and SSR generation from one `.rsx` source;
-- WASM and `wasm-bindgen` asset publication;
-- watcher debounce and ignored paths;
-- stale-build suppression and atomic publication;
-- compiler, Rust, linker, and configuration diagnostics;
-- browser overlay display and recovery after a successful rebuild;
-- full reload after a successful build;
-- root-level hot replacement with disposal of old effects/listeners/ranges;
-- failed replacement without partial activation;
-- generation ordering and old-event rejection;
-- SSR hydration after a development rebuild;
-- loopback binding and production exclusion of dev endpoints.
+The first coordinated release is:
 
-## 12. Explicit v0.2.0 boundaries
+```text
+solarix              0.2.0-alpha.1
+solarix-reactivity   0.2.0-alpha.1
+solarix-dom          0.2.0-alpha.1
+solarix-ssr          0.2.0-alpha.1
+solarix-compiler     0.2.0-alpha.1
+solarix-cli          0.2.0-alpha.1
+```
 
-This specification does not add a Virtual DOM, keyed reconciliation, fragments,
-implicit signal serialization, production HMR, arbitrary module-level WASM
-replacement, or component state preservation by inspecting private runtime
-internals. Those capabilities require a separate contract decision.
+The stable release is `0.2.0` after every gate passes. Synchronized versions
+prevent the compiler from generating code incompatible with the runtime.
+
+## 18. Required v0.2.0 tests
+
+### CLI and configuration
+
+- `solarix new` creates a one-package application;
+- `solarix init` initializes an existing application;
+- generated `cargo run` starts the server;
+- invalid configuration keys and values fail clearly;
+- CLI argument overrides work;
+- watcher debounce, duplicate events, create/modify/rename/delete, ignored
+  paths, and clean shutdown work.
+
+### Build and assets
+
+- one `.rsx` source produces client and SSR outputs;
+- native SSR and WASM builds pass;
+- `wasm-bindgen` assets are generated without manual installation;
+- manifests contain generation, compiler, asset URLs, and hashes;
+- failed stages publish no partial generation;
+- stale builds cannot replace newer generations.
+
+### Server and protocol
+
+- `/` serves SSR or the client-only shell;
+- JavaScript and WASM assets are served only from active generations;
+- private source and Cargo files are not served;
+- the SSR child is health-checked and swapped safely;
+- WebSocket handshake, reconnect, generation ordering, and protocol errors
+  are tested;
+- loopback binding, origin checks, and token validation are tested.
+
+### Diagnostics and browser behavior
+
+- compiler, Rust, linker, `wasm-bindgen`, server, watcher, and configuration
+  errors reach the terminal and overlay;
+- generated Rust errors remap to `.rsx` when possible;
+- overlay text is escaped safely;
+- successful builds remove the overlay;
+- active applications remain usable after a failed rebuild.
+
+### Reload and HMR
+
+- full reload works;
+- client-only changes perform root HMR;
+- SSR changes perform full reload after the new SSR child is healthy;
+- old root resources are disposed;
+- old listeners and effects cannot run;
+- a failed HMR falls back to full reload;
+- an old generation event is ignored;
+- no partial new root becomes active.
+
+The CI browser gate must exercise the actual scaffold, execute `cargo run`,
+open the local URL, change an `.rsx` file, observe HMR, introduce a syntax
+error, verify the overlay, fix the source, and verify recovery.
+
+## 19. Explicit v0.2.0 boundaries
+
+The v0.2.0 workflow does not add:
+
+- Virtual DOM or tree diffing;
+- fragments or multiple component roots;
+- keyed reconciliation;
+- automatic state preservation during HMR;
+- module-level WASM hot swapping;
+- production HMR;
+- implicit signal or prop serialization;
+- arbitrary markup acceptance;
+- a second canonical development command besides scaffolded `cargo run`.

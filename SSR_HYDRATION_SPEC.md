@@ -69,3 +69,9 @@ browser event from replacing a newer one.
 Development reload and hot replacement do not change the hydration guarantee:
 the browser still adopts existing server nodes, never clones a second tree,
 and never silently repairs a mismatched subtree.
+
+For the v0.2.0 workflow, the public development supervisor owns the public
+HTTP port and may proxy to a health-checked native SSR child on an internal
+loopback port. After a successful SSR build it switches to the new child before
+stopping the old one. The browser receives a full reload when the SSR output or
+document shell changes; client-only changes may use root-scoped HMR.

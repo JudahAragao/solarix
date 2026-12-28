@@ -66,7 +66,7 @@ activation.
 9. SSR and client share AST traversal, slot IDs, and marker semantics.
 10. Hydration reuses existing DOM and reports mismatches.
 
-## 3. Additional release gates
+## 3. v0.1.0 additional release gates
 
 - Parser ambiguity fixtures for `<`, generics, turbofish, closures, macros, strings, comments, and lifetimes.
 - Compile-fail tests for moved/reused props and duplicate `Children` consumption.
@@ -81,7 +81,7 @@ activation.
 
 Any MUST-level change requires updating the relevant spec, plan, questionnaire, examples, and tests in one change set.
 
-## 3. v0.2.0 development workflow
+## 4. v0.2.0 development workflow
 
 The v0.2.0 branch adds a development workflow without changing the v0.1.0
 rendering architecture. `DEV_SERVER_SPEC.md` is normative for the host
@@ -90,23 +90,32 @@ replacement.
 
 The following rules are fixed for v0.2.0:
 
-1. `cargo run` in the application scaffold starts a host-side development
-   server; it does not attempt to execute WASM as a native binary.
-2. The same `.rsx` source is compiled for native SSR and the WASM client by
+1. Only one new package is added: `solarix-cli`. Watcher, server, overlay,
+   protocol, reload, and HMR remain modules in that host-only package.
+2. `solarix new` creates a one-package consumer scaffold and `cargo run` is
+   the only canonical development command after scaffolding.
+3. The same `.rsx` source is compiled for native SSR and the WASM client by
    the same compiler generation.
-3. A failed build never replaces the last known-good generation with partial
-   assets.
-4. Diagnostics are structured, source-located where possible, and visible in
-   both the terminal and a development-only browser overlay.
-5. Reload and hot replacement dispose the old root scope before activating the
-   new generation. No stale listener, effect, range, callback, or WASM bridge
-   may remain active.
-6. v0.2.0 hot replacement is root-scoped. It does not promise component
-   identity, keyed item identity, or automatic preservation of arbitrary
-   signals and props.
-7. Development endpoints and diagnostics are excluded from production builds
-   and bind to loopback by default.
+4. A failed build never replaces the last known-good generation with partial
+   assets. Generations are hashed and published atomically.
+5. Diagnostics are structured, source-located where possible through a
+   generated-Rust-to-`.rsx` map, and visible in both terminal and overlay.
+6. The public supervisor owns the public port and swaps a health-checked SSR
+   child on an internal loopback port.
+7. Reload and hot replacement dispose the old root scope before activating the
+   new generation. No stale listener, effect, range, callback, or WASM
+   instance may remain active.
+8. v0.2.0 hot replacement is root-scoped and does not preserve component
+   identity, list identity, signals, memos, props, `Children`, or arbitrary
+   state. There is no automatic HMR state serialization.
+9. Development uses the versioned `solarix-dev/v1` JSON WebSocket protocol.
+10. Development endpoints and diagnostics are excluded from production builds
+    and bind to loopback by default, with an explicit token for the WebSocket.
+11. The browser bootstrap exposes `mount`, `hydrate`, and `dispose`; hydration
+    remains strict and never activates a partial root.
 
-The package release remains `0.1.0` until the implementation, tests, and
-release gates for the new contract pass. A versioned `0.2.0-alpha` release is
-the first appropriate publication for the development workflow.
+The first coordinated package release is `0.2.0-alpha.1` for all six packages,
+followed by `0.2.0` after the complete v0.2.0 release gates pass. The browser
+may retain an internal compiled WASM module; only active instances, closures,
+listeners, effects, and root references are required to become inactive and
+unreachable from the application.

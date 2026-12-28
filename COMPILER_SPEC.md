@@ -84,6 +84,11 @@ Type-level result categories (for example, type mismatches, trait bounds) are le
 
 Comparison vs markup; generics/turbofish; nested closures; raw strings with hashes; char vs lifetime; nested comments; macros; `if`/`match`; qualified components; mismatched tags; void elements; duplicate props; deterministic client/SSR IDs; compile-pass and compile-fail fixtures.
 
+The v0.2.0 compiler gate additionally verifies that generated Rust source maps
+preserve the originating `.rsx` file and span for compiler diagnostics and
+remap machine-readable `rustc` diagnostics when the generated location has a
+mapping.
+
 Full Rust parsing, macro expansion, arbitrary markup positions, fragments, spreads, and automatic ambiguity recovery are deferred.
 
 ## 9. v0.2.0 development integration
@@ -97,6 +102,14 @@ The development build MUST compile the same source generation for both
 `Target::Client` and `Target::Ssr`. Compiler diagnostics are forwarded to the
 development diagnostic protocol with their original file, span, code, and
 message. A compiler failure MUST stop publication of that build generation.
+
+For development diagnostics, the compiler MUST also be able to produce a
+source map associating generated Rust line/column ranges with the original
+`.rsx` file and span. The existing string-returning compile API remains
+available; an artifact API or sidecar map may provide the generated source map
+without changing ordinary consumer code. Rust diagnostics are remapped through
+this map when possible. An unmapped diagnostic retains its generated Rust
+location and is labeled as generated-code output.
 
 The watcher and development server are not parser extensions. Development
 mode MUST NOT broaden markup entry positions, accept unsupported syntax, or
