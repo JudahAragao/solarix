@@ -56,7 +56,16 @@ On native targets, RAII restores tracking, running, batch, and scheduler state a
 The runtime also exposes deferred effect construction (`create_effect_deferred`),
 explicit activation (`EffectHandle::activate`), and `prime` for hydration
 transactions. `Memo::get` relies on the invariant that `create_memo` initializes
-its cache before returning.
+its cache before returning. `create_effect` runs synchronously on native and
+creates an active effect. `create_effect_deferred` creates an inactive effect;
+`prime` performs one tracked run without enabling future notifications, and
+`activate` enables future scheduling. Dropping an `EffectHandle` calls the same
+idempotent disposal path as `dispose`.
+
+Memos are eager: the computation runs once during creation, then runs in the
+scheduler when dependencies invalidate. A memo is registered with the current
+owner when an owner exists. Downstream subscribers are notified only after the
+cached value changes according to `PartialEq`.
 
 ## 8. Tests
 

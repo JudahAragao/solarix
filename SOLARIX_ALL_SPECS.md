@@ -61,10 +61,14 @@ rejection. The compiler, runtime, range, SSR and hydration suites remain
 limited to the documented subset. See `IMPLEMENTATION_PLAN.md` and
 `RELEASE_NOTES.md` for the milestone plan and release limitations.
 
-The v0.2.0 development workflow is contractually defined but not yet
-implemented. Its first coordinated release is planned as
-`0.2.0-alpha.1` for the six packages, followed by `0.2.0` after the scaffold,
-watcher, server, protocol, browser, and production-exclusion gates pass.
+The v0.2.0 development workflow is implemented across the six packages at
+`0.2.0`. The scaffold, watcher, atomic generation pipeline, SSR child
+proxy, `solarix-dev/v1` protocol, browser diagnostics, reload, root HMR,
+production-exclusion, and package/install flows are covered by the repository
+gates (`scripts/verify-v020-e2e.sh`, `scripts/verify-v020-browser-e2e.sh`,
+`scripts/verify-v020-production.sh`, and `scripts/verify-v020-release.sh`).
+The coordinated `0.2.0` release applies to all six packages. The repository
+gates also include the isolated registry consumer flow when configured.
 
 ## Structure
 
@@ -74,7 +78,7 @@ crates/solarix-dom         # clone_template, DOM navigation, events (web-sys)
 crates/solarix-compiler    # CLI solarix-c: .rsx -> .rs (client + server)
 crates/solarix-ssr         # HTML string generation on the server
 crates/solarix             # meta-crate (re-exports)
-crates/solarix-cli         # planned v0.2.0 host-only dev tooling
+crates/solarix-cli         # v0.2.0 host-only dev tooling
 examples/counter-client    # generated WASM counter vertical slice
 examples/counter-ssr       # generated native SSR vertical slice
 examples/ssr-axum          # ui/server/client workspace layout
@@ -85,7 +89,7 @@ examples/ssr-axum          # ui/server/client workspace layout
 Create a simple one-package application:
 
 ```bash
-cargo install solarix-cli --version 0.2.0-alpha.1 --locked
+cargo install solarix-cli --version 0.2.0 --locked
 solarix new minha-app
 cd minha-app
 cargo run
@@ -119,7 +123,7 @@ pub fn Counter() -> DomNode {
 }
 ```
 
-### Text input with two-way binding
+### Text input with explicit event-driven state update
 
 ```rust
 use wasm_bindgen::JsCast;
@@ -197,7 +201,11 @@ pub fn Alert(props: AlertProps) -> DomNode {
 }
 ```
 
-> Note: attributes like `value={...}`, `disabled={...}`, `class={...}` accept any Rust expression inside `{}`. Event handlers (`onClick`, `onInput`, etc.) capture signals with `move` so they outlive the component function.
+> Note: dynamic text uses `Display`; boolean attributes require `bool`; string
+> attributes use displayable values; typed DOM properties use the documented
+> mapping. Event handlers (`onClick`, `onInput`, etc.) capture signals with
+> `move` so they outlive the component function. The example is explicit event
+> handling, not automatic two-way binding.
 
 The compiler emits code that clones a `<template>`, navigates to the exact text node, wraps `{count.get()}` in a `create_effect` and attaches the click directly to the real DOM button. The component runs exactly once; each click updates only that text node.
 
@@ -324,11 +332,45 @@ The following rules are fixed for v0.2.0:
 11. The browser bootstrap exposes `mount`, `hydrate`, and `dispose`; hydration
     remains strict and never activates a partial root.
 
-The first coordinated package release is `0.2.0-alpha.1` for all six packages,
-followed by `0.2.0` after the complete v0.2.0 release gates pass. The browser
+The coordinated package release is `0.2.0` for all six packages. The complete
+v0.2.0 release gates must pass before publication. The browser
 may retain an internal compiled WASM module; only active instances, closures,
 listeners, effects, and root references are required to become inactive and
 unreachable from the application.
+
+### 4.1 Operational decisions
+
+`dispose` releases the active root scope and all registered resources but does
+not remove DOM. `unmount` performs `dispose` and removes the exact root node.
+Root HMR calls `unmount` before loading the next generation. A new root is
+active only after construction succeeds; a failed construction leaves the
+container empty and the old resources disposed, then the browser falls back to
+full reload.
+
+Native effects execute immediately when created. Native writes outside a batch
+flush synchronously; writes inside a batch flush when the outermost batch exits.
+WASM writes schedule at most one microtask. `create_effect_deferred` creates an
+inactive effect, `prime` performs its first tracked run without activating
+future notifications, and `activate` enables future scheduling.
+
+`EffectHandle::Drop` is idempotent disposal. Memos are eager, compute once at
+creation, recompute in the scheduler, notify only after `PartialEq` changes,
+and are owned by the active component scope when one exists.
+
+Cleanup failures are collected while all remaining resources are attempted.
+Native cleanup panics are returned as `ScopeDisposeError::CleanupPanicked`
+after the cleanup pass; recoverable WASM construction failures are returned as
+`Result<_, JsValue>` and arbitrary WASM panic recovery is not promised.
+
+Text slots require `Display`. Native attributes use `bool` only for boolean
+attributes and `Display` for string attributes; properties use the explicit
+typed mappings in `DOM_RUNTIME_SPEC.md`. `Option`, unit, and arbitrary values
+require an explicit user conversion.
+
+The canonical root lifecycle is `mount`, `hydrate`, `dispose`, `unmount`.
+Hydration sets `data-solarix-hydrated="solarix:v1"` only after activation;
+rehydrating a marked root is an error. The marker and slot-manifest schema are
+versioned by `solarix:v1`.
 
 ---
 # Document: COMPILER_SPEC.md
@@ -364,7 +406,7 @@ A `<` begins markup only if:
 - the complete opening element can be structurally parsed;
 - the context is not a Rust comparison, generic argument, turbofish, or continuation of another expression.
 
-Examples such as `a < b`, `Vec::<T>::new()`, generic bounds, and `foo::<A, B>()` remain Rust. If the parser cannot disambiguate safely, it MUST issue an ambiguity diagnostic instead of guessing. Parentheses may be recommended to clarify expression boundaries.
+Examples such as `a < b`, `Vec::<T>::new()`, generic bounds, and `foo::<A, B>()` remain Rust. The scanner diagnoses only structural ambiguities it can identify, such as an incomplete qualified path or a `<` that has neither a valid markup opening nor a complete Rust path/comparison. If neither interpretation can be proven, emit `E-AMBIGUOUS` instead of guessing; parentheses may be recommended.
 
 ## 4. Rust-aware balanced scanner
 
@@ -438,12 +480,13 @@ development diagnostic protocol with their original file, span, code, and
 message. A compiler failure MUST stop publication of that build generation.
 
 For development diagnostics, the compiler MUST also be able to produce a
-source map associating generated Rust line/column ranges with the original
-`.rsx` file and span. The existing string-returning compile API remains
-available; an artifact API or sidecar map may provide the generated source map
-without changing ordinary consumer code. Rust diagnostics are remapped through
-this map when possible. An unmapped diagnostic retains its generated Rust
-location and is labeled as generated-code output.
+versioned source-map artifact. Entries use one-based line/column positions,
+half-open generated intervals, and the original `.rsx` file plus source span.
+The existing string-returning compile API remains available; the artifact API
+is `compile_artifact`. Rust diagnostics are remapped through this map when a
+generated interval has an entry. An unmapped diagnostic retains its generated
+Rust location and is labeled as generated-code output. Byte offsets are used
+internally and Unicode columns are reported as scalar-value columns.
 
 The watcher and development server are not parser extensions. Development
 mode MUST NOT broaden markup entry positions, accept unsupported syntax, or
@@ -516,7 +559,9 @@ Ordinary props are snapshots. A prop containing `ReadSignal<T>` or `Memo<T>` can
 
 Cloning children could duplicate listener/effect ownership or imply that a DOM node can be mounted in two places. Therefore `Children` MUST NOT implement unconditional `Clone` in v0.1.0.
 
-v0.1.0 has no repeated-consumption mechanism; a consumer may render separate child payloads only by explicitly creating separate supported values.
+v0.1.0 has no repeated-consumption mechanism. A consumer that needs the same
+logical content in two places must explicitly construct two independent
+`Children` payloads; `Children` itself is never cloned or replayed.
 
 ## 5. Component scope
 
@@ -592,7 +637,16 @@ On native targets, RAII restores tracking, running, batch, and scheduler state a
 The runtime also exposes deferred effect construction (`create_effect_deferred`),
 explicit activation (`EffectHandle::activate`), and `prime` for hydration
 transactions. `Memo::get` relies on the invariant that `create_memo` initializes
-its cache before returning.
+its cache before returning. `create_effect` runs synchronously on native and
+creates an active effect. `create_effect_deferred` creates an inactive effect;
+`prime` performs one tracked run without enabling future notifications, and
+`activate` enables future scheduling. Dropping an `EffectHandle` calls the same
+idempotent disposal path as `dispose`.
+
+Memos are eager: the computation runs once during creation, then runs in the
+scheduler when dependencies invalidate. A memo is registered with the current
+owner when an owner exists. Downstream subscribers are notified only after the
+cached value changes according to `PartialEq`.
 
 ## 8. Tests
 
@@ -640,13 +694,18 @@ Exceeding it aborts the flush with a diagnostic while queued work remains
 queued; a subsequent flush repeats the diagnostic until the offending effect is
 disposed. Work must not be silently dropped.
 
+The default budget is `100_000` effect operations. Native `flush_pending()`
+returns after recording the cycle diagnostic and leaves the queue intact;
+WASM reports recoverable construction/scheduler errors through the development
+diagnostic bridge and never recursively flushes.
+
 ## 5. Batch
 
 Nested batches increment depth. Writes enqueue but do not execute while depth > 0. When the outermost batch exits, request one flush. RAII restores depth during unwind. After panic, pending work remains safe or is cancelled under the documented panic policy; scheduler state must never be corrupted.
 
 ## 6. Browser and native adapters
 
-WASM schedules at most one microtask for pending work. A write during a flush does not schedule a nested microtask; the current flush drains it. Native tests expose deterministic `flush_pending()` and queue inspection, without wall-clock timing.
+WASM schedules at most one microtask for pending work. A write during a flush does not schedule a nested microtask; the current flush drains it. Native writes outside a batch flush synchronously; writes inside a batch flush when the outermost batch exits. Native tests expose deterministic `flush_pending()` and queue inspection, without wall-clock timing.
 
 ## 7. Panic policy
 
@@ -705,6 +764,14 @@ Child indexes and `first_child`/`next_sibling` are acceptable during one-time bi
 
 Each entry includes template/component identity, slot ID, slot kind (`Text`, `Attribute`, `Property`, `Event`, `Range`), expected tag/node kind, marker/path identity, and source span. Resolver validates type and stores handle. Missing/wrong-kind slots are errors, never guessed.
 
+The manifest is versioned by `solarix:v1`. Text slots use
+`<!--solarix:v1:tN--><zero-width-text><!--solarix:v1:teN-->`; ranges and
+component boundaries use `<!--solarix:v1:rsN-->` and
+`<!--solarix:v1:reN-->`. IDs are unique within a root and allocated in
+depth-first order. A manifest entry's generated path is a physical child-node
+path used only during initial resolution; marker identity is the hydration
+identity.
+
 ## 6. Mutation
 
 Dynamic text targets a dedicated `Text` node bracketed by its versioned start/end markers (`tN`/`teN`). Hydration requires that text node to already exist; it never creates a missing text node. Dynamic attributes target the exact element. Boolean attributes use presence/absence. DOM properties use typed mappings, not blanket stringification. Fallible DOM operations return `Result`.
@@ -747,6 +814,13 @@ serialization; signals, memos, props, `Children`, component identity, and list
 identity are recreated on replacement. The generated client bootstrap exposes
 `mount`, `hydrate`, and `dispose` operations through `wasm-bindgen`, and the
 development bridge must call `dispose` before loading the next generation.
+
+Root lifecycle is explicit: `mount` creates and appends a root, `hydrate`
+adopts an existing root, `dispose` releases resources without removing DOM,
+and `unmount` releases resources and removes the exact root node. Repeated
+`dispose`/`unmount` is idempotent; `mount` and `hydrate` reject an already
+active root. Hydration writes `data-solarix-hydrated="solarix:v1"` only after
+all effects/listeners are activated successfully.
 
 ---
 # Document: DYNAMIC_RANGES_AND_LISTS_SPEC.md
@@ -835,6 +909,13 @@ Capture/bubble order; default prevention; passive constraints; stop propagation;
 cleanup; list replacement cleanup; closure release; signal updates inside
 handlers.
 
+The v0.1.0 public `.rsx` grammar exposes only `on` followed by a non-empty
+ASCII event name, for example `onClick` and `onInput`. The runtime converts the
+name to the browser event spelling using the documented lowercase mapping.
+Capture/passive/once/prevent-default/stop-propagation options are runtime
+descriptor fields, not implicit `.rsx` modifiers; unsupported modifier syntax
+is rejected by the compiler. Handlers have type `FnMut(web_sys::Event) + 'static`.
+
 ---
 # Document: SSR_HYDRATION_SPEC.md
 # SSR and Hydration Specification
@@ -854,6 +935,14 @@ Hydratable output must not depend on independently generated random values, inde
 Use context-appropriate escaping for text (`&`, `<`, `>`), quoted attributes (`&`, `<`, `>`, `"`, `'`), and JSON script payloads. Escape closing-script sequences safely. Never concatenate untrusted values as raw HTML. The public SSR API accepts child output only through the explicit `TrustedHtml` boundary used by compiler-generated output; plain `String`/`&str` are not raw-HTML inputs.
 
 Only explicitly registered serializable state is emitted. Registration has a stable key, serializable value, and root/component scope. No automatic serialization of all signals or props. Duplicate keys/unsupported values are errors. The emitted payload is a versioned JSON envelope with `version` and an object-valued `values` member; the client validates script type, JSON syntax, envelope shape, and protocol version before activating hydration.
+
+The public registration API is `StateCollector::register<T: Serialize>(key,
+value)`. Keys are unique within one root and values are emitted in sorted-key
+order. `read_hydration_state` validates the script element and returns a
+`HydrationState`; `HydrationState::get<T: DeserializeOwned>(key)` performs
+typed lookup and returns an explicit missing/type error. `TrustedHtml` is an
+owned boundary constructible only by compiler-generated or reviewed renderer
+code; untrusted text must pass through `escape_text`/`escape_attr` first.
 
 ## 4. Marker protocol
 
@@ -958,7 +1047,12 @@ Component construction installs an owner guard. Nested component calls create ch
 6. Run remaining user cleanup callbacks.
 7. Release DOM references and mark disposed.
 
-Implementation may refine listener/effect order if callbacks cannot touch detached nodes; selected order must be consistent and tested. Cleanup should attempt remaining resources even if one cleanup callback fails/panics.
+This order is normative. Cleanup attempts remaining resources even if one
+cleanup callback fails. Native cleanup panics are captured, the remaining
+resources are released, and the first panic is returned as
+`ScopeDisposeError::CleanupPanicked` after the cleanup pass.
+Recoverable WASM cleanup failures are returned as `Result`/`JsValue`; arbitrary
+WASM panic recovery is not promised.
 
 ## 6. DOM ownership
 
@@ -1028,7 +1122,7 @@ dependencies must not be added to the runtime crates or transitively to the
 The official first-use workflow is:
 
 ```bash
-cargo install solarix-cli --version 0.2.0-alpha.1 --locked
+cargo install solarix-cli --version 0.2.0 --locked
 solarix new minha-app
 cd minha-app
 cargo run
@@ -1501,8 +1595,8 @@ full reload.
 
 Development mode binds to loopback by default. Remote binding requires an
 explicit `allow_remote = true`, prints a warning, validates the request
-origin, and requires a per-process random WebSocket token embedded in the
-generated HTML.
+origin, and requires a per-process random WebSocket token published in the
+generation manifest consumed by the generated HTML bootstrap.
 
 The watcher, WebSocket, overlay, reload, HMR, source diagnostics, and local
 paths are development-only. Production builds exclude them through the
@@ -1517,19 +1611,19 @@ dependencies include Tokio, Axum, `notify`, Serde, `serde_json`, hashing, and
 maintenance, Rust 2024 compatibility, native/WASM impact, and size before
 addition.
 
-The first coordinated release is:
+The coordinated release is:
 
 ```text
-solarix              0.2.0-alpha.1
-solarix-reactivity   0.2.0-alpha.1
-solarix-dom          0.2.0-alpha.1
-solarix-ssr          0.2.0-alpha.1
-solarix-compiler     0.2.0-alpha.1
-solarix-cli          0.2.0-alpha.1
+solarix              0.2.0
+solarix-reactivity   0.2.0
+solarix-dom          0.2.0
+solarix-ssr          0.2.0
+solarix-compiler     0.2.0
+solarix-cli          0.2.0
 ```
 
-The stable release is `0.2.0` after every gate passes. Synchronized versions
-prevent the compiler from generating code incompatible with the runtime.
+Every gate must pass before publication. Synchronized versions prevent the
+compiler from generating code incompatible with the runtime.
 
 ## 18. Required v0.2.0 tests
 
@@ -1599,3 +1693,139 @@ The v0.2.0 workflow does not add:
 - implicit signal or prop serialization;
 - arbitrary markup acceptance;
 - a second canonical development command besides scaffolded `cargo run`.
+
+## 20. Configuration and scaffold semantics
+
+Configuration precedence is: built-in defaults, `solarix.toml`, then explicit
+CLI flags. Environment variables are not part of the public configuration
+contract. `solarix new DIR` requires a missing or empty directory and never
+overwrites it. `solarix init` is idempotent in the current directory and never
+overwrites an existing file; conflicting files produce an actionable error.
+Neither command mutates a Rust toolchain or installs a target.
+
+The generated package contains one host binary named `solarix-dev`, one native
+SSR binary named `solarix-ssr`, and a `cdylib`/`rlib` library target for the
+WASM client. `src/generated/` is build-owned. The generated app source has
+target-gated client/SSR return types, so one `.rsx` source is compiled twice
+without making `DomNode` available to native code.
+
+## 21. Generation manifest schema
+
+`manifest.json` has this versioned shape:
+
+```json
+{
+  "protocol": "solarix-dev/v1",
+  "generation": 12,
+  "compiler_version": "0.2.0",
+  "marker_protocol": "solarix:v1",
+  "client_changed": true,
+  "ssr_changed": false,
+  "assets": {
+    "js": { "url": "/__solarix/assets/12/app.js", "sha256": "...", "bytes": 123 },
+    "wasm": { "url": "/__solarix/assets/12/app_bg.wasm", "sha256": "...", "bytes": 456 }
+  }
+}
+```
+
+Hashes are SHA-256 of the published bytes. A generation is publishable only
+when every referenced asset exists and its hash matches. The active generation
+pointer is changed only after the manifest, assets, SSR output and child health
+check succeed. Builds use a process-local monotonically increasing ID; an old
+build cannot publish after a newer build has been accepted. At least the active
+and immediately previous generation are retained.
+
+## 22. SSR child and HTTP behavior
+
+The native SSR child exposes `GET /__solarix/health` on an internal loopback
+port and returns JSON containing the generation and `solarix-dev/v1`. The
+supervisor requires a valid response within 5 seconds and retries readiness for
+up to 30 attempts. It terminates the old child only after the new child is
+healthy; graceful termination has a 2-second deadline before forced
+termination.
+
+The public server accepts GET and WebSocket upgrade requests only. Unknown
+paths return `404`; while the first build is running, `/` returns `503`. Asset
+responses use immutable generation URLs, `application/javascript` or
+`application/wasm`, and `Cache-Control: no-store` in development. Source files,
+Cargo files, lockfiles and paths escaping `public/` or the active generation
+are never served. The public supervisor owns the configured port; port `0` is
+invalid.
+
+## 23. WebSocket schema and ordering
+
+Every message contains `protocol`, `type`, `generation` and `payload`. The
+server sends `hello`, `build_started`, `build_succeeded`, `build_failed`,
+`diagnostic`, `reload` and `hmr`. A client rejects an unknown protocol, ignores
+messages older than its active generation, and processes equal-generation
+messages in arrival order. On reconnect the server sends `hello` followed by
+the current generation state before future events. Invalid JSON, missing
+fields and oversized messages close the connection with a protocol error.
+
+The WebSocket token is per-process, published in the manifest, sent in the
+`hello` payload, and compared
+before any build event is accepted. Remote binding requires
+`allow_remote = true`, a matching `Origin` and `Host`, and the token. Loopback
+mode still validates the token. The token is never printed to the terminal.
+
+## 24. HMR classification and failure transaction
+
+Changes affecting SSR output, the document shell, `app.ssr`, root ID or the
+marker protocol always produce a full reload. A change affecting only client
+artifacts may produce root HMR when `hmr=true`; otherwise it produces a full
+reload. If classification is uncertain, full reload is selected.
+
+HMR executes `dispose`, `unmount`, load, construct and then activate. No old
+effect, listener, callback, range, root handle or active WASM instance may run
+after `dispose`. If the new module fails to load or construct, the browser
+performs a full reload against the last successful generation. A failed build
+never changes the active generation.
+
+## 25. Reproducible v0.2.0 gate
+
+The end-to-end gate runs in a temporary directory with a fixed timeout, a
+readiness request, a browser that supports WebAssembly and WebSocket, and a
+guaranteed process cleanup trap. It creates a scaffold, runs `cargo run`,
+opens `/`, edits `.rsx`, observes a generation-ordered HMR/reload event,
+introduces a syntax error, verifies the terminal and overlay diagnostic, fixes
+the source, and verifies recovery. The test records the exact toolchain and
+browser versions and fails if any child process remains.
+
+The repository gates are:
+
+- `scripts/verify-v020-e2e.sh` for the host, HTTP, failure-preservation and
+  WebSocket flow;
+- `scripts/verify-v020-browser-e2e.sh` for Chrome mount and root HMR;
+- `scripts/verify-v020-release.sh` for package/install and optional isolated
+  registry publication when `SOLARIX_RELEASE_REGISTRY` is configured.
+
+## 26. Mandatory completion gates
+
+These are release requirements and MUST be backed by reproducible automated
+tests in the repository:
+
+1. Scaffold E2E covers `cargo run`, SSR, WASM assets, manifest publication,
+   failed-build preservation, debounce, WebSocket reconnect/order, reload and
+   root HMR.
+2. Compiler artifacts contain AST/expression-level source-map entries. Cargo
+   JSON diagnostics are remapped to `.rsx` spans when possible and otherwise
+   explicitly marked as generated diagnostics.
+3. WebSocket frames and JSON envelopes enforce size, protocol, token,
+   generation and message-type validation; invalid input closes with a
+   protocol error.
+4. Browser E2E proves HMR disposal of the old root, effects, listeners,
+   ranges, callbacks and handles before new-root activation, including HMR
+   failure fallback to full reload.
+5. Watcher tests cover debounce, one active build, newest pending build, stale
+   publication suppression and clean shutdown.
+6. HTTP tests cover root, `public/`, active assets, binary bodies, MIME types,
+   404s and traversal/source-file rejection.
+7. `solarix.toml` uses complete TOML parsing with unknown-field, type, span and
+   semantic validation tests.
+8. A release test packages and installs `solarix-cli` in an isolated registry,
+   then runs the generated consumer outside the workspace.
+9. Workspace manifests pass format, Clippy with `-D warnings`, and tests
+   without redundant metadata warnings.
+
+The v0.2.0 release MUST NOT be declared complete when a gate is only manually
+observed or documented without an automated assertion.

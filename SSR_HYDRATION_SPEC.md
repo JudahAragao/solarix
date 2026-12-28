@@ -16,6 +16,14 @@ Use context-appropriate escaping for text (`&`, `<`, `>`), quoted attributes (`&
 
 Only explicitly registered serializable state is emitted. Registration has a stable key, serializable value, and root/component scope. No automatic serialization of all signals or props. Duplicate keys/unsupported values are errors. The emitted payload is a versioned JSON envelope with `version` and an object-valued `values` member; the client validates script type, JSON syntax, envelope shape, and protocol version before activating hydration.
 
+The public registration API is `StateCollector::register<T: Serialize>(key,
+value)`. Keys are unique within one root and values are emitted in sorted-key
+order. `read_hydration_state` validates the script element and returns a
+`HydrationState`; `HydrationState::get<T: DeserializeOwned>(key)` performs
+typed lookup and returns an explicit missing/type error. `TrustedHtml` is an
+owned boundary constructible only by compiler-generated or reviewed renderer
+code; untrusted text must pass through `escape_text`/`escape_attr` first.
+
 ## 4. Marker protocol
 
 Markers are deterministic, sequential, depth-first, and scoped to one root. Marker IDs are unique within one hydration root; the compiler guarantees uniqueness per compilation unit by threading one slot counter through every fragment and component-children builder. They distinguish at least dynamic text slots (`tN` followed by a dedicated text node and `teN`), dynamic child ranges, and component/root boundaries where needed. Client and SSR use the same slot traversal algorithm. Marker schema has a version.

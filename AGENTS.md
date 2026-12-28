@@ -32,7 +32,7 @@ When in doubt, or when instructions conflict or differ, follow this order:
 1. Explicit rules in this `AGENTS.md`.
 2. `IMPLEMENTATION_CONTRACT_ADDENDUM.md` for normative decisions and previously resolved conflicts.
 3. The specification for the affected subsystem.
-4. `SOLARIX_ALL_SPECS.md`, as the consolidated reference.
+4. `SOLARIX_ALL_SPECS.md`, as a generated consistency artifact only; it never overrides its source documents.
 5. `IMPLEMENTATION_PLAN.md` and `IMPLEMENTATION_QUESTIONNAIRE.md`, subject to corrections made by the documents above.
 6. Existing code and tests, which may reveal the current state but do not silently override the contract.
 7. General conventions, external knowledge, and agent preferences.
@@ -55,7 +55,7 @@ Read the corresponding specification before changing a subsystem:
 | Scopes, resources, and lifecycle | `MEMORY_LIFECYCLE_SPEC.md` |
 | Development server, watcher, reload, and HMR | `DEV_SERVER_SPEC.md` |
 
-If a specification is missing, incomplete, or contradictory, do not silently invent a rule. Identify the gap, describe the alternatives, and request a decision when it would change the public contract or an architectural guarantee.
+If a specification is missing, incomplete, or contradictory, identify the gap and record the resolution in the normative documents before implementation. A material public-contract change requires an explicit owner decision; this branch's approved v0.2.0 decisions are recorded in `IMPLEMENTATION_CONTRACT_ADDENDUM.md`.
 
 ## 3. Non-negotiable v0.1.0 invariants
 
@@ -405,6 +405,23 @@ back to full reload. The browser may retain an internal compiled WASM module,
 but no old instance, closure, listener, effect, range, or root reference may
 remain active.
 
+The v0.2.0 operational decisions are fixed as follows:
+
+- `dispose` releases resources only; `unmount` releases resources and removes
+  the exact root DOM node. Root HMR performs both before mounting the new root.
+- Native `create_effect` runs synchronously on creation. Native writes outside a
+  batch flush synchronously; writes inside a batch flush when the outer batch
+  exits. WASM writes schedule one microtask.
+- A cleanup panic is captured while the remaining cleanups run; the first
+  native panic is resumed after cleanup. Recoverable WASM construction errors
+  remain `Result`/`JsValue` values.
+- The generation manifest and WebSocket envelopes are versioned JSON schemas.
+  Unknown fields are tolerated for forward compatibility; unknown protocol or
+  message versions are rejected.
+- The supervisor uses a polling watcher when a native filesystem watcher is
+  unavailable, ignores generated/target/.git paths, and publishes only the
+  newest completed generation.
+
 ## 12. Mandatory workflow
 
 Before editing:
@@ -478,6 +495,15 @@ Before considering v0.2.0 ready, tests must also exist for:
 - disposal of old effects, listeners, ranges, callbacks, and root handles;
 - production exclusion of watcher, WebSocket, overlay, reload, HMR, and source
   diagnostics.
+- `scripts/verify-v020-e2e.sh` passes for the host workflow and HTTP/WebSocket
+  generation flow;
+- `scripts/verify-v020-browser-e2e.sh` passes with ChromeDriver for real root
+  mount, HMR disposal/activation, and HMR event classification;
+- `scripts/verify-v020-release.sh` passes locally and, in release CI, with
+  `SOLARIX_RELEASE_REGISTRY` set for an isolated registry package/install test;
+- HTTP traversal, binary assets, MIME types, complete TOML parsing, WebSocket
+  frame limits, protocol errors, and Cargo JSON diagnostic remapping have
+  dedicated assertions.
 
 ## 14. Contract changes
 

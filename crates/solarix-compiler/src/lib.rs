@@ -26,6 +26,33 @@ pub enum Target {
     Ssr,
 }
 
+/// A generated-Rust span mapped back to the originating `.rsx` source.
+/// Positions are one-based lines/columns and half-open columns are used for
+/// both intervals. Entries for Rust expressions are exact generated spans;
+/// generated scaffolding without a source expression is intentionally absent
+/// and must remain labeled as generated code by development tooling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceMapEntry {
+    pub generated_start_line: usize,
+    pub generated_start_column: usize,
+    pub generated_end_line: usize,
+    pub generated_end_column: usize,
+    pub source_file: String,
+    pub source_start_line: usize,
+    pub source_start_column: usize,
+    pub source_end_line: usize,
+    pub source_end_column: usize,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompileArtifact {
+    pub code: String,
+    pub source_map: Vec<SourceMapEntry>,
+}
+
+type SourceHint = (Span, String, &'static str);
+
 impl fmt::Display for Target {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -145,6 +172,14 @@ impl DiagnosticSink {
 /// returned. Successful output is deterministic for the same source, file
 /// name, and target.
 pub fn compile(source: &str, file: &str, target: Target) -> Result<String, Vec<Diagnostic>> {
+    compile_with_hints(source, file, target).map(|(output, _)| output)
+}
+
+fn compile_with_hints(
+    source: &str,
+    file: &str,
+    target: Target,
+) -> Result<(String, Vec<SourceHint>), Vec<Diagnostic>> {
     let mut compiler = Compiler {
         source,
         file,
@@ -152,13 +187,79 @@ pub fn compile(source: &str, file: &str, target: Target) -> Result<String, Vec<D
         diagnostics: DiagnosticSink::default(),
         failed: false,
         next_slot: 0,
+        source_hints: Vec::new(),
     };
     let output = compiler.rewrite_range(0, source.len(), false).0;
     if compiler.diagnostics.items.is_empty() && !compiler.failed {
-        Ok(output)
+        Ok((output, compiler.source_hints))
     } else {
         Err(compiler.diagnostics.items)
     }
+}
+
+/// Compiles source and returns the generated Rust together with a deterministic
+/// source map suitable for development diagnostics.
+pub fn compile_artifact(
+    source: &str,
+    file: &str,
+    target: Target,
+) -> Result<CompileArtifact, Vec<Diagnostic>> {
+    let (code, hints) = compile_with_hints(source, file, target)?;
+    let mut source_map = Vec::new();
+    let mut search_from = 0;
+    for (span, generated, kind) in hints {
+        if generated.is_empty() {
+            continue;
+        }
+        let start = if kind == "rust-expression" {
+            let Some(relative) = code[search_from..].find(&generated) else {
+                continue;
+            };
+            let start = search_from + relative;
+            search_from = start + generated.len();
+            start
+        } else {
+            let Some(start) = code.find(&generated) else {
+                continue;
+            };
+            start
+        };
+        let end = start + generated.len();
+        source_map.push(SourceMapEntry {
+            generated_start_line: line_column(&code, start).0,
+            generated_start_column: line_column(&code, start).1,
+            generated_end_line: line_column(&code, end).0,
+            generated_end_column: line_column(&code, end).1,
+            source_file: file.to_owned(),
+            source_start_line: line_column(source, span.start).0,
+            source_start_column: line_column(source, span.start).1,
+            source_end_line: line_column(source, span.end).0,
+            source_end_column: line_column(source, span.end).1,
+            kind: kind.to_owned(),
+        });
+    }
+    source_map.sort_by_key(|entry| {
+        (
+            entry.generated_start_line,
+            entry.generated_start_column,
+            entry.generated_end_line,
+            entry.generated_end_column,
+            entry.kind != "markup",
+        )
+    });
+    Ok(CompileArtifact { code, source_map })
+}
+
+fn line_column(source: &str, offset: usize) -> (usize, usize) {
+    let offset = offset.min(source.len());
+    let prefix = &source[..offset];
+    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
+    let column = prefix
+        .rsplit_once('\n')
+        .map(|(_, rest)| rest.chars().count())
+        .unwrap_or_else(|| prefix.chars().count())
+        + 1;
+    (line, column)
 }
 
 struct Compiler<'a> {
@@ -171,6 +272,7 @@ struct Compiler<'a> {
     // builder so marker IDs are unique across nested fragments/components by
     // construction (deterministic depth-first order).
     next_slot: usize,
+    source_hints: Vec<SourceHint>,
 }
 
 #[derive(Default)]
@@ -361,6 +463,8 @@ impl Compiler<'_> {
                                 if self.failed {
                                     break;
                                 }
+                                self.source_hints
+                                    .push((node.span(), generated.clone(), "markup"));
                                 out.push_str(&generated);
                                 i = node.span().end;
                                 expect_expr = false;
@@ -537,6 +641,8 @@ impl Compiler<'_> {
         if self.failed {
             None
         } else {
+            self.source_hints
+                .push((span, code.clone(), "rust-expression"));
             Some((code, markup_count))
         }
     }

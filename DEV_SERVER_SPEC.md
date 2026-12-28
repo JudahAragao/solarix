@@ -52,7 +52,7 @@ dependencies must not be added to the runtime crates or transitively to the
 The official first-use workflow is:
 
 ```bash
-cargo install solarix-cli --version 0.2.0-alpha.1 --locked
+cargo install solarix-cli --version 0.2.0 --locked
 solarix new minha-app
 cd minha-app
 cargo run
@@ -525,8 +525,8 @@ full reload.
 
 Development mode binds to loopback by default. Remote binding requires an
 explicit `allow_remote = true`, prints a warning, validates the request
-origin, and requires a per-process random WebSocket token embedded in the
-generated HTML.
+origin, and requires a per-process random WebSocket token published in the
+generation manifest consumed by the generated HTML bootstrap.
 
 The watcher, WebSocket, overlay, reload, HMR, source diagnostics, and local
 paths are development-only. Production builds exclude them through the
@@ -541,19 +541,19 @@ dependencies include Tokio, Axum, `notify`, Serde, `serde_json`, hashing, and
 maintenance, Rust 2024 compatibility, native/WASM impact, and size before
 addition.
 
-The first coordinated release is:
+The coordinated release is:
 
 ```text
-solarix              0.2.0-alpha.1
-solarix-reactivity   0.2.0-alpha.1
-solarix-dom          0.2.0-alpha.1
-solarix-ssr          0.2.0-alpha.1
-solarix-compiler     0.2.0-alpha.1
-solarix-cli          0.2.0-alpha.1
+solarix              0.2.0
+solarix-reactivity   0.2.0
+solarix-dom          0.2.0
+solarix-ssr          0.2.0
+solarix-compiler     0.2.0
+solarix-cli          0.2.0
 ```
 
-The stable release is `0.2.0` after every gate passes. Synchronized versions
-prevent the compiler from generating code incompatible with the runtime.
+Every gate must pass before publication. Synchronized versions prevent the
+compiler from generating code incompatible with the runtime.
 
 ## 18. Required v0.2.0 tests
 
@@ -623,3 +623,139 @@ The v0.2.0 workflow does not add:
 - implicit signal or prop serialization;
 - arbitrary markup acceptance;
 - a second canonical development command besides scaffolded `cargo run`.
+
+## 20. Configuration and scaffold semantics
+
+Configuration precedence is: built-in defaults, `solarix.toml`, then explicit
+CLI flags. Environment variables are not part of the public configuration
+contract. `solarix new DIR` requires a missing or empty directory and never
+overwrites it. `solarix init` is idempotent in the current directory and never
+overwrites an existing file; conflicting files produce an actionable error.
+Neither command mutates a Rust toolchain or installs a target.
+
+The generated package contains one host binary named `solarix-dev`, one native
+SSR binary named `solarix-ssr`, and a `cdylib`/`rlib` library target for the
+WASM client. `src/generated/` is build-owned. The generated app source has
+target-gated client/SSR return types, so one `.rsx` source is compiled twice
+without making `DomNode` available to native code.
+
+## 21. Generation manifest schema
+
+`manifest.json` has this versioned shape:
+
+```json
+{
+  "protocol": "solarix-dev/v1",
+  "generation": 12,
+  "compiler_version": "0.2.0",
+  "marker_protocol": "solarix:v1",
+  "client_changed": true,
+  "ssr_changed": false,
+  "assets": {
+    "js": { "url": "/__solarix/assets/12/app.js", "sha256": "...", "bytes": 123 },
+    "wasm": { "url": "/__solarix/assets/12/app_bg.wasm", "sha256": "...", "bytes": 456 }
+  }
+}
+```
+
+Hashes are SHA-256 of the published bytes. A generation is publishable only
+when every referenced asset exists and its hash matches. The active generation
+pointer is changed only after the manifest, assets, SSR output and child health
+check succeed. Builds use a process-local monotonically increasing ID; an old
+build cannot publish after a newer build has been accepted. At least the active
+and immediately previous generation are retained.
+
+## 22. SSR child and HTTP behavior
+
+The native SSR child exposes `GET /__solarix/health` on an internal loopback
+port and returns JSON containing the generation and `solarix-dev/v1`. The
+supervisor requires a valid response within 5 seconds and retries readiness for
+up to 30 attempts. It terminates the old child only after the new child is
+healthy; graceful termination has a 2-second deadline before forced
+termination.
+
+The public server accepts GET and WebSocket upgrade requests only. Unknown
+paths return `404`; while the first build is running, `/` returns `503`. Asset
+responses use immutable generation URLs, `application/javascript` or
+`application/wasm`, and `Cache-Control: no-store` in development. Source files,
+Cargo files, lockfiles and paths escaping `public/` or the active generation
+are never served. The public supervisor owns the configured port; port `0` is
+invalid.
+
+## 23. WebSocket schema and ordering
+
+Every message contains `protocol`, `type`, `generation` and `payload`. The
+server sends `hello`, `build_started`, `build_succeeded`, `build_failed`,
+`diagnostic`, `reload` and `hmr`. A client rejects an unknown protocol, ignores
+messages older than its active generation, and processes equal-generation
+messages in arrival order. On reconnect the server sends `hello` followed by
+the current generation state before future events. Invalid JSON, missing
+fields and oversized messages close the connection with a protocol error.
+
+The WebSocket token is per-process, published in the manifest, sent in the
+`hello` payload, and compared
+before any build event is accepted. Remote binding requires
+`allow_remote = true`, a matching `Origin` and `Host`, and the token. Loopback
+mode still validates the token. The token is never printed to the terminal.
+
+## 24. HMR classification and failure transaction
+
+Changes affecting SSR output, the document shell, `app.ssr`, root ID or the
+marker protocol always produce a full reload. A change affecting only client
+artifacts may produce root HMR when `hmr=true`; otherwise it produces a full
+reload. If classification is uncertain, full reload is selected.
+
+HMR executes `dispose`, `unmount`, load, construct and then activate. No old
+effect, listener, callback, range, root handle or active WASM instance may run
+after `dispose`. If the new module fails to load or construct, the browser
+performs a full reload against the last successful generation. A failed build
+never changes the active generation.
+
+## 25. Reproducible v0.2.0 gate
+
+The end-to-end gate runs in a temporary directory with a fixed timeout, a
+readiness request, a browser that supports WebAssembly and WebSocket, and a
+guaranteed process cleanup trap. It creates a scaffold, runs `cargo run`,
+opens `/`, edits `.rsx`, observes a generation-ordered HMR/reload event,
+introduces a syntax error, verifies the terminal and overlay diagnostic, fixes
+the source, and verifies recovery. The test records the exact toolchain and
+browser versions and fails if any child process remains.
+
+The repository gates are:
+
+- `scripts/verify-v020-e2e.sh` for the host, HTTP, failure-preservation and
+  WebSocket flow;
+- `scripts/verify-v020-browser-e2e.sh` for Chrome mount and root HMR;
+- `scripts/verify-v020-release.sh` for package/install and optional isolated
+  registry publication when `SOLARIX_RELEASE_REGISTRY` is configured.
+
+## 26. Mandatory completion gates
+
+These are release requirements and MUST be backed by reproducible automated
+tests in the repository:
+
+1. Scaffold E2E covers `cargo run`, SSR, WASM assets, manifest publication,
+   failed-build preservation, debounce, WebSocket reconnect/order, reload and
+   root HMR.
+2. Compiler artifacts contain AST/expression-level source-map entries. Cargo
+   JSON diagnostics are remapped to `.rsx` spans when possible and otherwise
+   explicitly marked as generated diagnostics.
+3. WebSocket frames and JSON envelopes enforce size, protocol, token,
+   generation and message-type validation; invalid input closes with a
+   protocol error.
+4. Browser E2E proves HMR disposal of the old root, effects, listeners,
+   ranges, callbacks and handles before new-root activation, including HMR
+   failure fallback to full reload.
+5. Watcher tests cover debounce, one active build, newest pending build, stale
+   publication suppression and clean shutdown.
+6. HTTP tests cover root, `public/`, active assets, binary bodies, MIME types,
+   404s and traversal/source-file rejection.
+7. `solarix.toml` uses complete TOML parsing with unknown-field, type, span and
+   semantic validation tests.
+8. A release test packages and installs `solarix-cli` in an isolated registry,
+   then runs the generated consumer outside the workspace.
+9. Workspace manifests pass format, Clippy with `-D warnings`, and tests
+   without redundant metadata warnings.
+
+The v0.2.0 release MUST NOT be declared complete when a gate is only manually
+observed or documented without an automated assertion.

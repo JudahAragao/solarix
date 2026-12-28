@@ -57,10 +57,14 @@ rejection. The compiler, runtime, range, SSR and hydration suites remain
 limited to the documented subset. See `IMPLEMENTATION_PLAN.md` and
 `RELEASE_NOTES.md` for the milestone plan and release limitations.
 
-The v0.2.0 development workflow is contractually defined but not yet
-implemented. Its first coordinated release is planned as
-`0.2.0-alpha.1` for the six packages, followed by `0.2.0` after the scaffold,
-watcher, server, protocol, browser, and production-exclusion gates pass.
+The v0.2.0 development workflow is implemented across the six packages at
+`0.2.0`. The scaffold, watcher, atomic generation pipeline, SSR child
+proxy, `solarix-dev/v1` protocol, browser diagnostics, reload, root HMR,
+production-exclusion, and package/install flows are covered by the repository
+gates (`scripts/verify-v020-e2e.sh`, `scripts/verify-v020-browser-e2e.sh`,
+`scripts/verify-v020-production.sh`, and `scripts/verify-v020-release.sh`).
+The coordinated `0.2.0` release applies to all six packages. The repository
+gates also include the isolated registry consumer flow when configured.
 
 ## Structure
 
@@ -70,7 +74,7 @@ crates/solarix-dom         # clone_template, DOM navigation, events (web-sys)
 crates/solarix-compiler    # CLI solarix-c: .rsx -> .rs (client + server)
 crates/solarix-ssr         # HTML string generation on the server
 crates/solarix             # meta-crate (re-exports)
-crates/solarix-cli         # planned v0.2.0 host-only dev tooling
+crates/solarix-cli         # v0.2.0 host-only dev tooling
 examples/counter-client    # generated WASM counter vertical slice
 examples/counter-ssr       # generated native SSR vertical slice
 examples/ssr-axum          # ui/server/client workspace layout
@@ -81,7 +85,7 @@ examples/ssr-axum          # ui/server/client workspace layout
 Create a simple one-package application:
 
 ```bash
-cargo install solarix-cli --version 0.2.0-alpha.1 --locked
+cargo install solarix-cli --version 0.2.0 --locked
 solarix new minha-app
 cd minha-app
 cargo run
@@ -115,7 +119,7 @@ pub fn Counter() -> DomNode {
 }
 ```
 
-### Text input with two-way binding
+### Text input with explicit event-driven state update
 
 ```rust
 use wasm_bindgen::JsCast;
@@ -193,7 +197,11 @@ pub fn Alert(props: AlertProps) -> DomNode {
 }
 ```
 
-> Note: attributes like `value={...}`, `disabled={...}`, `class={...}` accept any Rust expression inside `{}`. Event handlers (`onClick`, `onInput`, etc.) capture signals with `move` so they outlive the component function.
+> Note: dynamic text uses `Display`; boolean attributes require `bool`; string
+> attributes use displayable values; typed DOM properties use the documented
+> mapping. Event handlers (`onClick`, `onInput`, etc.) capture signals with
+> `move` so they outlive the component function. The example is explicit event
+> handling, not automatic two-way binding.
 
 The compiler emits code that clones a `<template>`, navigates to the exact text node, wraps `{count.get()}` in a `create_effect` and attaches the click directly to the real DOM button. The component runs exactly once; each click updates only that text node.
 

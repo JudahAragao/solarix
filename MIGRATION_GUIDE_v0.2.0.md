@@ -1,6 +1,6 @@
 # Solarix v0.2.0 — Migration guide
 
-**Status:** draft for the development branch.
+**Status:** development contract; upgrade guidance applies to the v0.2.0 workflow.
 
 ## From the v0.1.0 manual workflow
 
@@ -11,7 +11,7 @@ separately. v0.2.0 centralizes those steps in the development process.
 The target consumer workflow is:
 
 ```bash
-cargo install solarix-cli --version 0.2.0-alpha.1 --locked
+cargo install solarix-cli --version 0.2.0 --locked
 solarix new minha-app
 cd minha-app
 cargo run
@@ -46,8 +46,11 @@ is not preserved in v0.2.0: signals, memos, props, `Children`, list identity,
 and component identity are all recreated. Private runtime introspection and
 automatic HMR state serialization are not supported.
 
-## Pending implementation
+## Verification status
 
-This guide becomes an upgrade guide only after the v0.2.0 implementation and
-release gates are complete. Until then, consumers must use the documented
-manual CLI/build workflow from the v0.1.0 examples.
+The v0.2.0 development workflow is implemented in the six packages at
+`0.2.0`. The repository gates exercise the scaffold, `cargo run`
+startup, SSR/WASM generation, atomic publication, WebSocket protocol,
+diagnostics overlay, root HMR, production exclusion, and package/install flow.
+Consumers who need the released v0.1.0 runtime contract can continue using the
+manual `solarix-c` workflow from the v0.1.0 examples.

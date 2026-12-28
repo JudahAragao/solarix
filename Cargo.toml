@@ -6,6 +6,7 @@ members = [
     "crates/solarix-dom",
     "crates/solarix-compiler",
     "crates/solarix-ssr",
+    "crates/solarix-cli",
 ]
 default-members = ["crates/solarix"]
 

@@ -114,8 +114,42 @@ The following rules are fixed for v0.2.0:
 11. The browser bootstrap exposes `mount`, `hydrate`, and `dispose`; hydration
     remains strict and never activates a partial root.
 
-The first coordinated package release is `0.2.0-alpha.1` for all six packages,
-followed by `0.2.0` after the complete v0.2.0 release gates pass. The browser
+The coordinated package release is `0.2.0` for all six packages. The complete
+v0.2.0 release gates must pass before publication. The browser
 may retain an internal compiled WASM module; only active instances, closures,
 listeners, effects, and root references are required to become inactive and
 unreachable from the application.
+
+### 4.1 Operational decisions
+
+`dispose` releases the active root scope and all registered resources but does
+not remove DOM. `unmount` performs `dispose` and removes the exact root node.
+Root HMR calls `unmount` before loading the next generation. A new root is
+active only after construction succeeds; a failed construction leaves the
+container empty and the old resources disposed, then the browser falls back to
+full reload.
+
+Native effects execute immediately when created. Native writes outside a batch
+flush synchronously; writes inside a batch flush when the outermost batch exits.
+WASM writes schedule at most one microtask. `create_effect_deferred` creates an
+inactive effect, `prime` performs its first tracked run without activating
+future notifications, and `activate` enables future scheduling.
+
+`EffectHandle::Drop` is idempotent disposal. Memos are eager, compute once at
+creation, recompute in the scheduler, notify only after `PartialEq` changes,
+and are owned by the active component scope when one exists.
+
+Cleanup failures are collected while all remaining resources are attempted.
+Native cleanup panics are returned as `ScopeDisposeError::CleanupPanicked`
+after the cleanup pass; recoverable WASM construction failures are returned as
+`Result<_, JsValue>` and arbitrary WASM panic recovery is not promised.
+
+Text slots require `Display`. Native attributes use `bool` only for boolean
+attributes and `Display` for string attributes; properties use the explicit
+typed mappings in `DOM_RUNTIME_SPEC.md`. `Option`, unit, and arbitrary values
+require an explicit user conversion.
+
+The canonical root lifecycle is `mount`, `hydrate`, `dispose`, `unmount`.
+Hydration sets `data-solarix-hydrated="solarix:v1"` only after activation;
+rehydrating a marked root is an error. The marker and slot-manifest schema are
+versioned by `solarix:v1`.

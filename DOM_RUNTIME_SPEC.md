@@ -33,6 +33,14 @@ Child indexes and `first_child`/`next_sibling` are acceptable during one-time bi
 
 Each entry includes template/component identity, slot ID, slot kind (`Text`, `Attribute`, `Property`, `Event`, `Range`), expected tag/node kind, marker/path identity, and source span. Resolver validates type and stores handle. Missing/wrong-kind slots are errors, never guessed.
 
+The manifest is versioned by `solarix:v1`. Text slots use
+`<!--solarix:v1:tN--><zero-width-text><!--solarix:v1:teN-->`; ranges and
+component boundaries use `<!--solarix:v1:rsN-->` and
+`<!--solarix:v1:reN-->`. IDs are unique within a root and allocated in
+depth-first order. A manifest entry's generated path is a physical child-node
+path used only during initial resolution; marker identity is the hydration
+identity.
+
 ## 6. Mutation
 
 Dynamic text targets a dedicated `Text` node bracketed by its versioned start/end markers (`tN`/`teN`). Hydration requires that text node to already exist; it never creates a missing text node. Dynamic attributes target the exact element. Boolean attributes use presence/absence. DOM properties use typed mappings, not blanket stringification. Fallible DOM operations return `Result`.
@@ -75,3 +83,10 @@ serialization; signals, memos, props, `Children`, component identity, and list
 identity are recreated on replacement. The generated client bootstrap exposes
 `mount`, `hydrate`, and `dispose` operations through `wasm-bindgen`, and the
 development bridge must call `dispose` before loading the next generation.
+
+Root lifecycle is explicit: `mount` creates and appends a root, `hydrate`
+adopts an existing root, `dispose` releases resources without removing DOM,
+and `unmount` releases resources and removes the exact root node. Repeated
+`dispose`/`unmount` is idempotent; `mount` and `hydrate` reject an already
+active root. Hydration writes `data-solarix-hydrated="solarix:v1"` only after
+all effects/listeners are activated successfully.

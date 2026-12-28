@@ -1,4 +1,38 @@
-use solarix_compiler::{Target, compile};
+use solarix_compiler::{Target, compile, compile_artifact};
+
+#[test]
+fn source_map_contains_markup_and_expression_entries() {
+    let source = r#"
+pub fn Counter() -> DomNode {
+    <p class={class}>{count}</p>
+}
+"#;
+    let artifact = compile_artifact(source, "src/app.rsx", Target::Client).expect("artifact");
+    assert!(
+        artifact
+            .source_map
+            .iter()
+            .any(|entry| entry.kind == "markup")
+    );
+    assert!(
+        artifact
+            .source_map
+            .iter()
+            .any(|entry| entry.kind == "rust-expression")
+    );
+    assert!(
+        artifact
+            .source_map
+            .iter()
+            .all(|entry| entry.source_file == "src/app.rsx")
+    );
+    let text = artifact
+        .source_map
+        .iter()
+        .find(|entry| entry.kind == "rust-expression")
+        .expect("expression entry");
+    assert!(text.source_start_line >= 1 && text.source_start_column >= 1);
+}
 
 fn client(source: &str) -> String {
     compile(source, "test.rsx", Target::Client).expect("client compile")
@@ -655,6 +689,25 @@ fn compile_pass_fixtures_cover_client_and_ssr_targets() {
 }
 
 #[test]
+fn compile_artifact_contains_source_mapping_for_generated_output() {
+    let artifact = compile_artifact(
+        "pub fn View() -> String {\n    let value = 1;\n    <p>{value}</p>\n}",
+        "view.rsx",
+        Target::Ssr,
+    )
+    .expect("artifact compilation");
+    assert!(!artifact.code.is_empty());
+    assert!(!artifact.source_map.is_empty());
+    assert_eq!(artifact.source_map[0].source_file, "view.rsx");
+    assert!(
+        artifact
+            .source_map
+            .iter()
+            .any(|entry| entry.source_start_line >= 3)
+    );
+}
+
+#[test]
 fn client_pass_fixtures_compile_with_real_rustc_and_dependencies() {
     let directory =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pass_client");
@@ -689,6 +742,7 @@ fn client_pass_fixtures_compile_with_real_rustc_and_dependencies() {
         let output = std::process::Command::new("cargo")
             .args([
                 "check",
+                "--offline",
                 "--target",
                 "wasm32-unknown-unknown",
                 "--manifest-path",

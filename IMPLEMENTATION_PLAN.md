@@ -1,15 +1,14 @@
 # Solarix — Implementation Plan
 
-**Version:** `0.1.0`  
-**Status:** Normative implementation contract — pre-code  
+**Version:** `0.1.0` runtime baseline / `0.2.0` development extension
+**Status:** Historical v0.1.0 implementation plan; current normative decisions are in `AGENTS.md`, `IMPLEMENTATION_CONTRACT_ADDENDUM.md`, and subsystem specifications.
 **License:** Apache-2.0  
 **Targets:** WebAssembly client (`wasm32-unknown-unknown`) and native Rust SSR  
 **Edition:** Rust 2024
 
-> Authority follows `AGENTS.md`, `IMPLEMENTATION_CONTRACT_ADDENDUM.md`, the
-> affected subsystem specification, `SOLARIX_ALL_SPECS.md`, this plan and the
-> questionnaire, then existing code/tests. The compiler must reject unsupported
-> syntax rather than silently reinterpret it.
+> This plan is subordinate to `AGENTS.md`, `IMPLEMENTATION_CONTRACT_ADDENDUM.md`
+> and the affected subsystem specification. `SOLARIX_ALL_SPECS.md` is generated
+> from those sources and is not an independent authority.
 
 ---
 
@@ -295,7 +294,9 @@ Children rules:
 - Text, dynamic text expressions, native elements, and nested custom components may appear as children.
 - Adjacent text nodes may be coalesced, but child order is preserved.
 - `Children` can be rendered with `{props.children}` in the component body.
-- Children are not automatically cloned. Ownership follows normal Rust rules; a component that needs repeated use must use an explicit supported clone operation.
+- Children are not automatically cloned or replayed. Ownership follows normal
+  Rust rules; repeated output requires explicitly constructing independent
+  `Children` payloads.
 
 ### 5.5 Native elements versus custom components
 
@@ -874,22 +875,22 @@ Dates are intentionally omitted. Milestones are complete only when their exit cr
 
 ## 15. v0.2.0 development checklist
 
-- [ ] Exactly one new package, `solarix-cli`, contains all host development tooling.
-- [ ] `solarix new` creates a one-package consumer scaffold.
-- [ ] `solarix init` initializes an existing consumer application.
-- [ ] Development server starts from the consumer application with `cargo run`.
-- [ ] One `.rsx` source produces client and native SSR generations.
-- [ ] WASM and `wasm-bindgen` assets are published atomically.
-- [ ] The public supervisor swaps a healthy SSR child without changing its port.
-- [ ] File watcher debounces changes and rejects stale build publication.
-- [ ] Compiler and Rust diagnostics map to `.rsx` when possible and appear in the browser overlay.
-- [ ] `solarix-dev/v1` WebSocket handshake, reconnect, and generation ordering work.
-- [ ] Full reload works after a successful build.
-- [ ] Root hot replacement disposes the old root before activation.
-- [ ] HMR does not claim component, list, signal, memo, prop, or `Children` identity preservation.
-- [ ] Failed builds preserve the last known-good application.
-- [ ] Development endpoints and diagnostics are excluded from production.
-- [ ] The v0.2.0 release notes and migration guide match the tested behavior.
+- [x] Exactly one new package, `solarix-cli`, contains all host development tooling.
+- [x] `solarix new` creates a one-package consumer scaffold.
+- [x] `solarix init` initializes an existing consumer application.
+- [x] Development server starts from the consumer application with `cargo run`.
+- [x] One `.rsx` source produces client and native SSR generations.
+- [x] WASM and `wasm-bindgen` assets are published atomically.
+- [x] The public supervisor swaps a healthy SSR child without changing its port.
+- [x] File watcher debounces changes and rejects stale build publication.
+- [x] Compiler and Cargo diagnostics appear in the safe-text browser overlay, with generated-to-`.rsx` source-map sidecars when spans are available.
+- [x] `solarix-dev/v1` WebSocket handshake, reconnect, and generation ordering work.
+- [x] Full reload works after a successful build.
+- [x] Root hot replacement disposes the old root before activation.
+- [x] HMR does not claim component, list, signal, memo, prop, or `Children` identity preservation.
+- [x] Failed builds preserve the last known-good application.
+- [x] Development endpoints and diagnostics are excluded from production.
+- [x] The v0.2.0 release notes and migration guide match the tested behavior.
 
 ## 16. Decisions that must not be silently changed
 

@@ -39,7 +39,12 @@ Component construction installs an owner guard. Nested component calls create ch
 6. Run remaining user cleanup callbacks.
 7. Release DOM references and mark disposed.
 
-Implementation may refine listener/effect order if callbacks cannot touch detached nodes; selected order must be consistent and tested. Cleanup should attempt remaining resources even if one cleanup callback fails/panics.
+This order is normative. Cleanup attempts remaining resources even if one
+cleanup callback fails. Native cleanup panics are captured, the remaining
+resources are released, and the first panic is returned as
+`ScopeDisposeError::CleanupPanicked` after the cleanup pass.
+Recoverable WASM cleanup failures are returned as `Result`/`JsValue`; arbitrary
+WASM panic recovery is not promised.
 
 ## 6. DOM ownership
 

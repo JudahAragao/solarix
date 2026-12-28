@@ -414,8 +414,8 @@ The example must explicitly solve the difference between client `DomNode` and na
 ### 9.1 Is the target version confirmed?
 
 **Decision: YES — `0.1.0` is the released runtime baseline and `0.2.0` is the
-approved development extension.** The first coordinated development release
-is `0.2.0-alpha.1`, followed by `0.2.0` after all gates pass.
+approved development extension.** The coordinated package release is `0.2.0`
+after all gates pass.
 
 ### 9.2 Which features are explicitly deferred?
 
@@ -484,7 +484,31 @@ is rendered as text, never raw HTML.
 
 **Decision:** `solarix`, `solarix-reactivity`, `solarix-dom`, `solarix-ssr`,
 `solarix-compiler`, and `solarix-cli` use synchronized
-`0.2.0-alpha.1`/`0.2.0` versions to prevent compiler/runtime incompatibility.
+`0.2.0` versions to prevent compiler/runtime incompatibility.
+
+### 9.13 What are the finalized operational semantics?
+
+**Decision:** Configuration precedence is defaults, `solarix.toml`, then CLI
+flags. `solarix new` requires an empty destination and `solarix init` is
+idempotent without overwriting files. Native effects and native writes outside
+`batch` are synchronous; WASM writes use one microtask. Root HMR performs
+`dispose` and `unmount` before mounting the new generation. The generation
+manifest uses SHA-256 asset hashes and the WebSocket schema is
+`solarix-dev/v1`. Cleanup attempts all resources and returns the first native
+failure as `ScopeDisposeError`; arbitrary WASM panic recovery is not promised.
+
+### 9.14 Which values are accepted in dynamic slots?
+
+**Decision:** Dynamic text and string attributes use `Display`; boolean
+attributes require `bool`; typed properties use the explicit DOM mapping.
+`Option`, unit and arbitrary values require an explicit user conversion.
+
+### 9.15 How are hydration and root lifecycle states represented?
+
+**Decision:** `mount` creates a root, `hydrate` adopts a validated root,
+`dispose` releases resources without removing DOM, and `unmount` also removes
+the exact root node. A successful hydration writes
+`data-solarix-hydrated="solarix:v1"`; a second hydration is rejected.
 
 ---
 

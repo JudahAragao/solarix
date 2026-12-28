@@ -30,7 +30,7 @@ A `<` begins markup only if:
 - the complete opening element can be structurally parsed;
 - the context is not a Rust comparison, generic argument, turbofish, or continuation of another expression.
 
-Examples such as `a < b`, `Vec::<T>::new()`, generic bounds, and `foo::<A, B>()` remain Rust. If the parser cannot disambiguate safely, it MUST issue an ambiguity diagnostic instead of guessing. Parentheses may be recommended to clarify expression boundaries.
+Examples such as `a < b`, `Vec::<T>::new()`, generic bounds, and `foo::<A, B>()` remain Rust. The scanner diagnoses only structural ambiguities it can identify, such as an incomplete qualified path or a `<` that has neither a valid markup opening nor a complete Rust path/comparison. If neither interpretation can be proven, emit `E-AMBIGUOUS` instead of guessing; parentheses may be recommended.
 
 ## 4. Rust-aware balanced scanner
 
@@ -104,12 +104,13 @@ development diagnostic protocol with their original file, span, code, and
 message. A compiler failure MUST stop publication of that build generation.
 
 For development diagnostics, the compiler MUST also be able to produce a
-source map associating generated Rust line/column ranges with the original
-`.rsx` file and span. The existing string-returning compile API remains
-available; an artifact API or sidecar map may provide the generated source map
-without changing ordinary consumer code. Rust diagnostics are remapped through
-this map when possible. An unmapped diagnostic retains its generated Rust
-location and is labeled as generated-code output.
+versioned source-map artifact. Entries use one-based line/column positions,
+half-open generated intervals, and the original `.rsx` file plus source span.
+The existing string-returning compile API remains available; the artifact API
+is `compile_artifact`. Rust diagnostics are remapped through this map when a
+generated interval has an entry. An unmapped diagnostic retains its generated
+Rust location and is labeled as generated-code output. Byte offsets are used
+internally and Unicode columns are reported as scalar-value columns.
 
 The watcher and development server are not parser extensions. Development
 mode MUST NOT broaden markup entry positions, accept unsupported syntax, or
