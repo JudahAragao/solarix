@@ -742,7 +742,6 @@ fn client_pass_fixtures_compile_with_real_rustc_and_dependencies() {
         let output = std::process::Command::new("cargo")
             .args([
                 "check",
-                "--offline",
                 "--target",
                 "wasm32-unknown-unknown",
                 "--manifest-path",
