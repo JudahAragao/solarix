@@ -35,6 +35,8 @@ use web_sys::{
     HtmlTemplateElement, HtmlTextAreaElement, Node,
 };
 
+pub mod router;
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
@@ -427,6 +429,12 @@ impl DomNode {
                 element.tag_name()
             ))),
         }
+    }
+
+    /// Creates a dedicated text node, or adopts the matching existing text
+    /// node during hydration.
+    pub fn from_text(text: &str) -> Self {
+        text_node_or_adopt(text).unwrap_or_else(|error| throw(error))
     }
 
     /// Appends `child` as the last child of this node.
@@ -936,6 +944,35 @@ fn hydration_target_active() -> bool {
     HYDRATION_TARGETS.with(|targets| !targets.borrow().is_empty())
 }
 
+pub(crate) fn hydration_in_progress() -> bool {
+    HYDRATION_ROOT.with(|root| root.borrow().is_some())
+}
+
+fn text_node_or_adopt(text: &str) -> Result<DomNode, JsValue> {
+    let document = document()?;
+    if hydration_target_active() {
+        let actual = HYDRATION_TARGETS.with(|targets| -> Result<Node, JsValue> {
+            let mut targets = targets.borrow_mut();
+            let target = targets
+                .last_mut()
+                .ok_or_else(|| dom_error("missing hydration target"))?;
+            let actual = target.nodes.get(target.cursor).cloned().ok_or_else(|| {
+                dom_error("hydration output has fewer roots than the server range")
+            })?;
+            if actual.node_type() != Node::TEXT_NODE || actual.node_value().as_deref() != Some(text)
+            {
+                return Err(dom_error("hydration static text mismatch"));
+            }
+            target.cursor += 1;
+            target.current = vec![actual.clone()];
+            Ok(actual)
+        })?;
+        return Ok(DomNode::from_node(actual).adopted());
+    }
+    let node = document.create_text_node(text);
+    Ok(DomNode::from_node(node.into()))
+}
+
 fn hydration_current_nodes() -> Vec<Node> {
     HYDRATION_TARGETS.with(|targets| {
         targets
@@ -996,7 +1033,7 @@ where
     Ok(result)
 }
 
-fn clone_template_for_hydration(html: &str) -> Result<DomNode, JsValue> {
+pub(crate) fn clone_template_for_hydration(html: &str) -> Result<DomNode, JsValue> {
     let expected = clone_template(html)?;
     let expected_nodes = child_nodes(&expected.node);
     HYDRATION_TARGETS.with(|targets| {
@@ -2269,6 +2306,19 @@ pub fn add_event_listener_with_options<F>(
     element: &DomNode,
     event: &str,
     options: EventListenerOptions,
+    handler: F,
+) -> Result<EventListenerHandle, JsValue>
+where
+    F: FnMut(Event) + 'static,
+{
+    let target = event_target(element)?;
+    add_event_listener_to_target(target, event, options, handler)
+}
+
+pub(crate) fn add_event_listener_to_target<F>(
+    target: EventTarget,
+    event: &str,
+    options: EventListenerOptions,
     mut handler: F,
 ) -> Result<EventListenerHandle, JsValue>
 where
@@ -2280,7 +2330,6 @@ where
     if options.passive && options.prevent_default {
         return Err(dom_error("passive listeners cannot use prevent_default"));
     }
-    let target = event_target(element)?;
     let fired_once = Rc::new(Cell::new(false));
     let disposed = Rc::new(Cell::new(false));
     let fired_flag = Rc::clone(&fired_once);
@@ -2316,6 +2365,42 @@ where
         disposed,
         closure: RefCell::new(Some(closure)),
     })
+}
+
+/// Registers a direct listener on a non-DOM-node target (for example the
+/// window `popstate` event). During hydration the listener is deferred until
+/// root validation activates it.
+pub(crate) fn listen_on_target<F>(
+    target: EventTarget,
+    event: &str,
+    owner: &OwnerScope,
+    handler: F,
+) -> Result<(), JsValue>
+where
+    F: FnMut(Event) + 'static,
+{
+    if hydration_in_progress() {
+        let event = event.to_owned();
+        owner
+            .register_deferred_listener(move |owner| {
+                let listener = add_event_listener_to_target(
+                    target,
+                    &event,
+                    EventListenerOptions::default(),
+                    handler,
+                )?;
+                owner
+                    .register_listener(listener)
+                    .map_err(|_| dom_error("listener owner scope is disposed"))
+            })
+            .map_err(|_| dom_error("listener owner scope is disposed"))?;
+        return Ok(());
+    }
+    let listener =
+        add_event_listener_to_target(target, event, EventListenerOptions::default(), handler)?;
+    owner
+        .register_listener(listener)
+        .map_err(|_| dom_error("listener owner scope is disposed"))
 }
 
 // ---------------------------------------------------------------------------

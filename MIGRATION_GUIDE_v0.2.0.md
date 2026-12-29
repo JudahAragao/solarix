@@ -61,6 +61,31 @@ mode = "ssr" # default: resolved shell + assets + production solarix-ssr binary
 A shell that still contains development tokens fails the build with an
 actionable diagnostic instead of shipping development code.
 
+## Client-side router
+
+v0.2.0 includes a client-side router specified in `ROUTER_SPEC.md`. Declare
+routes natively in `.rsx`:
+
+```rust
+<Router>
+    <Route path="/" page={Home} />
+    <Route path="/about" page={About} />
+    <Route path="/post/:id" page={Post} />
+    <Route path="*" page={NotFound} />
+</Router>
+```
+
+Read captured parameters and query string inside page components:
+
+```rust
+let params = use_params(); // {"id": "42"} for /post/42
+let query = use_query();   // {"a": "1"} for /?a=1
+navigate("/about");        // programmatic navigation
+```
+
+Navigate with `<Link href="/about">`. Page swaps dispose the previous page
+scope and mount the new one; no page state survives a route change.
+
 ## What remains unchanged
 
 - `.rsx` remains constrained Rust plus JSX-like markup;

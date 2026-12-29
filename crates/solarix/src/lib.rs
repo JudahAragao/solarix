@@ -8,6 +8,11 @@ pub use solarix_reactivity as reactivity;
 pub use solarix_ssr as ssr;
 
 #[cfg(target_arch = "wasm32")]
+pub mod router {
+    pub use solarix_dom::router::*;
+}
+
+#[cfg(target_arch = "wasm32")]
 pub use solarix_dom::{Children, DomNode, OwnerScope};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -19,6 +24,8 @@ pub mod prelude {
         create_signal, flush_pending, untracked,
     };
 
+    #[cfg(target_arch = "wasm32")]
+    pub use solarix_dom::router::{navigate, use_params, use_query};
     #[cfg(target_arch = "wasm32")]
     pub use solarix_dom::{Children, DomNode, OwnerScope};
 

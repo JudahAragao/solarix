@@ -400,6 +400,13 @@ its bootstrap, overlay, and state payload at serve time, and the build
 resolves the same file for production. Development tokens in the shell must
 fail the build with an explicit diagnostic.
 
+The branch is also authorized to implement a client-side router as specified
+in `ROUTER_SPEC.md`: native `<Router>`, `<Route path="/">`, `<Link href="/">`,
+`use_params()`, `use_query()`, and `navigate()` in `.rsx`, with SSR rendering
+the route matching the request path and the client hydrating and taking over.
+The router reuses the existing dynamic-range mechanism for page swaps and does
+not preserve page state between routes.
+
 These features are development tooling and do not relax the v0.1.0 runtime
 invariants. In particular, hot replacement must dispose the old root before
 activating the new one, must not introduce a Virtual DOM or keyed
@@ -514,6 +521,9 @@ Before considering v0.2.0 ready, tests must also exist for:
 - `scripts/verify-v020-build.sh` passes, proving `solarix build` output
   structure, absence of development material, production binary serving, and
   real browser hydration of the prerendered static export;
+- `scripts/verify-v020-router.sh` passes, proving route matching, parameter
+  capture, query string reading, `<Link>` navigation, `popstate`, page
+  replacement disposal, SSR route rendering, and hydration parity;
 - HTTP traversal, binary assets, MIME types, complete TOML parsing, WebSocket
   frame limits, protocol errors, and Cargo JSON diagnostic remapping have
   dedicated assertions.

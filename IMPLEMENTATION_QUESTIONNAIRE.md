@@ -419,7 +419,7 @@ after all gates pass.
 
 ### 9.2 Which features are explicitly deferred?
 
-**Decision:** fragments/multiple component roots, prop spreading, `rsx!` procedural macro, `if:`/`for:` directives, keyed list reconciliation, streaming SSR/Suspense, router, global state, CSS-in-JS, web workers/multithreading, desktop/mobile-native targets, and automatic prop generation/spreading.
+**Decision:** fragments/multiple component roots, prop spreading, `rsx!` procedural macro, `if:`/`for:` directives, keyed list reconciliation, streaming SSR/Suspense, global state, CSS-in-JS, web workers/multithreading, desktop/mobile-native targets, and automatic prop generation/spreading.
 
 ### 9.3 What is required for release?
 

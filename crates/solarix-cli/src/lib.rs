@@ -1464,11 +1464,11 @@ pub fn unmount() -> Result<(), JsValue> {
 }
 "##
         .to_owned()),
-        ("src/server.rs", "pub fn serve(html: String) -> Result<(), solarix_cli::DevError> {\n    solarix_cli::run_ssr_server(html)\n}\n".to_owned()),
+        ("src/server.rs", "pub fn serve_route(render: fn(&str) -> String) -> Result<(), solarix_cli::DevError> {\n    solarix_cli::run_ssr_server(render)\n}\n".to_owned()),
         (
             "src/bin/solarix-ssr.rs",
             format!(
-                "#[allow(unused_imports)]\nuse solarix::prelude::*;\ninclude!(\"../generated/app_ssr.rs\");\nfn main() {{\n    if let Err(error) = {name}::server::serve(App()) {{\n        eprintln!(\"solarix SSR: {{error}}\");\n        std::process::exit(1);\n    }}\n}}\n"
+                "#[allow(unused_imports)]\nuse solarix::prelude::*;\ninclude!(\"../generated/app_ssr.rs\");\nfn render_path(path: &str) -> String {{\n    solarix_ssr::with_router_path(path, || solarix_ssr::into_html(App()))\n}}\nfn main() {{\n    if let Err(error) = {name}::server::serve_route(render_path) {{\n        eprintln!(\"solarix SSR: {{error}}\");\n        std::process::exit(1);\n    }}\n}}\n"
             ),
         ),
         ("src/generated/.gitkeep", String::new()),
@@ -2123,16 +2123,18 @@ fn source_map_json(client: &CompileArtifact, ssr: &CompileArtifact) -> serde_jso
 
 /// Runs the generated native SSR entry point.
 ///
-/// `SOLARIX_SSR_RENDER=1` renders once to stdout, which is how
-/// `solarix build` prerenders static output. Otherwise the process serves
-/// HTTP. During development the supervisor supplies the port, shell path and
+/// `SOLARIX_SSR_RENDER=1` renders the requested path (or `/`) once to stdout,
+/// which is how `solarix build` prerenders static output. Otherwise the
+/// process serves HTTP and renders the route matching each request path.
+/// During development the supervisor supplies the port, shell path and
 /// shutdown token and the server binds loopback; in production the port comes
 /// from `SOLARIX_SSR_PORT`, then `PORT`, defaulting to 3000, the server binds
 /// all interfaces, and it serves the shell and assets that sit next to the
 /// executable.
-pub fn run_ssr_server(html: String) -> Result<(), DevError> {
+pub fn run_ssr_server(render: fn(&str) -> String) -> Result<(), DevError> {
     if std::env::var_os("SOLARIX_SSR_RENDER").is_some() {
-        print!("{html}");
+        let path = std::env::var("SOLARIX_SSR_PATH").unwrap_or_else(|_| "/".to_owned());
+        print!("{}", render(&path));
         return Ok(());
     }
     let dev_mode = std::env::var_os("SOLARIX_SSR_SHELL").is_some();
@@ -2147,22 +2149,18 @@ pub fn run_ssr_server(html: String) -> Result<(), DevError> {
     let protocol = std::env::var("SOLARIX_SSR_PROTOCOL").unwrap_or_else(|_| DEV_PROTOCOL.into());
     let shutdown_token = std::env::var("SOLARIX_SSR_SHUTDOWN_TOKEN").unwrap_or_default();
     let build_root = production_shell_root();
-    let document = match std::env::var_os("SOLARIX_SSR_SHELL") {
-        Some(path) => {
-            let shell = fs::read_to_string(PathBuf::from(path)).map_err(|error| {
+    let shell_template =
+        match std::env::var_os("SOLARIX_SSR_SHELL") {
+            Some(path) => Some(fs::read_to_string(PathBuf::from(path)).map_err(|error| {
                 DevError::Message(format!("cannot read SSR document shell: {error}"))
-            })?;
-            shell.replace("__SOLARIX_SSR_CONTENT__", &html)
-        }
-        None => match &build_root {
-            Some(base) => fs::read_to_string(base.join("index.html"))
-                .map_err(|error| {
-                    DevError::Message(format!("cannot read production shell: {error}"))
-                })?
-                .replace("__SOLARIX_SSR_CONTENT__", &html),
-            None => html.clone(),
-        },
-    };
+            })?),
+            None => match &build_root {
+                Some(base) => Some(fs::read_to_string(base.join("index.html")).map_err(
+                    |error| DevError::Message(format!("cannot read production shell: {error}")),
+                )?),
+                None => None,
+            },
+        };
     let bind = if dev_mode {
         Ipv4Addr::LOCALHOST
     } else {
@@ -2199,6 +2197,18 @@ pub fn run_ssr_server(html: String) -> Result<(), DevError> {
             let _ = stream.write_all(&response);
             return Ok(());
         }
+        let render_document = |request_path: &str| -> Vec<u8> {
+            let route_path = if request_path == "/index.html" {
+                "/"
+            } else {
+                request_path
+            };
+            let html = render(route_path);
+            match &shell_template {
+                Some(shell) => shell.replace("__SOLARIX_SSR_CONTENT__", &html).into_bytes(),
+                None => html.into_bytes(),
+            }
+        };
         let (status, content_type, body) = match path {
             "/__solarix/health" => {
                 if dev_mode {
@@ -2220,17 +2230,16 @@ pub fn run_ssr_server(html: String) -> Result<(), DevError> {
                     )
                 }
             }
-            "/" | "/index.html" => (
-                "200 OK",
-                "text/html; charset=utf-8",
-                document.as_bytes().to_vec(),
-            ),
+            "/" | "/index.html" => ("200 OK", "text/html; charset=utf-8", render_document(path)),
             _ => match build_root
                 .as_ref()
                 .filter(|_| !dev_mode)
                 .and_then(|base| serve_build_file(path, base))
             {
                 Some((content_type, bytes)) => ("200 OK", content_type, bytes),
+                None if is_route_path(path) => {
+                    ("200 OK", "text/html; charset=utf-8", render_document(path))
+                }
                 None => ("404 Not Found", "text/plain", b"not found".to_vec()),
             },
         };
@@ -2238,6 +2247,44 @@ pub fn run_ssr_server(html: String) -> Result<(), DevError> {
         let _ = stream.write_all(&response);
     }
     Ok(())
+}
+
+/// Returns `true` when a GET path may be handled by the route renderer
+/// instead of being rejected as a missing asset, private source file or
+/// directory traversal attempt.
+fn is_route_path(path: &str) -> bool {
+    if !path.starts_with('/') || path.starts_with("/__solarix/") {
+        return false;
+    }
+    let decoded = percent_decode(path).unwrap_or_else(|| path.to_owned());
+    if !decoded.starts_with('/') {
+        return false;
+    }
+    let relative = &decoded[1..];
+    if relative.is_empty() {
+        return true;
+    }
+    let segments = relative.split('/').collect::<Vec<_>>();
+    for (index, segment) in segments.iter().enumerate() {
+        let is_last = index + 1 == segments.len();
+        if *segment == ".." || *segment == "." {
+            return false;
+        }
+        if segment.is_empty() && !is_last {
+            return false;
+        }
+        if !is_last && matches!(*segment, "Cargo.toml" | "Cargo.lock") {
+            return false;
+        }
+    }
+    let last = segments.last().copied().unwrap_or("");
+    if last.is_empty() {
+        return true;
+    }
+    if last.contains('.') {
+        return false;
+    }
+    !matches!(last, "solarix-ssr" | "Cargo.toml" | "Cargo.lock")
 }
 
 /// The build output directory next to the running production executable,
@@ -3404,8 +3451,8 @@ fn origin_matches_host(origin: &str, host: &str) -> bool {
 }
 
 fn serve_http(path: &str, state: &SupervisorState) -> Vec<u8> {
-    let (status, content_type, body) = if path == "/__solarix/manifest.json" {
-        match state.active.as_ref() {
+    if path == "/__solarix/manifest.json" {
+        let (status, content_type, body) = match state.active.as_ref() {
             Some(generation) => (
                 "200 OK",
                 "application/json",
@@ -3416,12 +3463,14 @@ fn serve_http(path: &str, state: &SupervisorState) -> Vec<u8> {
                 "text/plain",
                 b"no active generation".to_vec(),
             ),
-        }
-    } else if let Some(rest) = path.strip_prefix("/__solarix/assets/") {
+        };
+        return http_response(status, content_type, &body);
+    }
+    if let Some(rest) = path.strip_prefix("/__solarix/assets/") {
         let mut parts = rest.splitn(2, '/');
         let id = parts.next().unwrap_or("");
         let file = parts.next().unwrap_or("");
-        match state
+        let (status, content_type, body) = match state
             .active
             .as_ref()
             .filter(|generation| generation.id.to_string() == id)
@@ -3431,44 +3480,52 @@ fn serve_http(path: &str, state: &SupervisorState) -> Vec<u8> {
             }) {
             Some(bytes) => ("200 OK", content_type(file), bytes),
             None => ("404 Not Found", "text/plain", b"not found".to_vec()),
-        }
-    } else if path == "/" || path == "/index.html" {
-        match state.active.as_ref() {
-            Some(generation) => match generation.ssr_port {
-                Some(port) => match request_ssr(port, path) {
-                    Ok(bytes) => ("200 OK", "text/html; charset=utf-8", bytes.into_bytes()),
-                    Err(error) => (
-                        "502 Bad Gateway",
-                        "text/plain",
-                        format!("SSR child unavailable: {error}").into_bytes(),
-                    ),
-                },
-                None => (
-                    "200 OK",
-                    "text/html; charset=utf-8",
-                    generation.html.as_bytes().to_vec(),
-                ),
-            },
-            None => match state.last_failure.as_ref() {
-                Some(failure) => (
-                    "200 OK",
-                    "text/html; charset=utf-8",
-                    error_page(&failure.diagnostics),
-                ),
-                None => (
-                    "503 Service Unavailable",
+        };
+        return http_response(status, content_type, &body);
+    }
+    if path == "/" || path == "/index.html" {
+        return serve_generation_document(path, state);
+    }
+    if let Some(public_path) = public_file_path(path, &state.public_dir)
+        && let Ok(bytes) = fs::read(public_path)
+    {
+        return http_response("200 OK", content_type(path), &bytes);
+    }
+    if is_route_path(path) {
+        return serve_generation_document(path, state);
+    }
+    http_response("404 Not Found", "text/plain", b"not found")
+}
+
+fn serve_generation_document(path: &str, state: &SupervisorState) -> Vec<u8> {
+    let (status, content_type, body) = match state.active.as_ref() {
+        Some(generation) => match generation.ssr_port {
+            Some(port) => match request_ssr(port, path) {
+                Ok(bytes) => ("200 OK", "text/html; charset=utf-8", bytes.into_bytes()),
+                Err(error) => (
+                    "502 Bad Gateway",
                     "text/plain",
-                    b"building".to_vec(),
+                    format!("SSR child unavailable: {error}").into_bytes(),
                 ),
             },
-        }
-    } else if let Some(public_path) = public_file_path(path, &state.public_dir) {
-        match fs::read(public_path) {
-            Ok(bytes) => ("200 OK", content_type(path), bytes),
-            Err(_) => ("404 Not Found", "text/plain", b"not found".to_vec()),
-        }
-    } else {
-        ("404 Not Found", "text/plain", b"not found".to_vec())
+            None => (
+                "200 OK",
+                "text/html; charset=utf-8",
+                generation.html.as_bytes().to_vec(),
+            ),
+        },
+        None => match state.last_failure.as_ref() {
+            Some(failure) => (
+                "200 OK",
+                "text/html; charset=utf-8",
+                error_page(&failure.diagnostics),
+            ),
+            None => (
+                "503 Service Unavailable",
+                "text/plain",
+                b"building".to_vec(),
+            ),
+        },
     };
     http_response(status, content_type, &body)
 }
@@ -4804,11 +4861,26 @@ mod tests {
             "/%2e%2e/Cargo.toml",
             "/secret.rsx",
             "/__solarix/assets/1/app.js",
-            "/unknown",
+            "/solarix-ssr",
         ] {
             let (headers, _) = response_parts(serve_http(path, &state));
             assert!(headers.starts_with("HTTP/1.1 404"), "{path}: {headers}");
         }
+        // SPA fallback: non-asset route paths serve the active shell so the
+        // client router can take over after a direct URL load or refresh.
+        for path in ["/unknown", "/about", "/post/42"] {
+            let (headers, body) = response_parts(serve_http(path, &state));
+            assert!(headers.starts_with("HTTP/1.1 200 OK"), "{path}: {headers}");
+            assert!(headers.contains("text/html"), "{path}: {headers}");
+            assert!(body.starts_with(b"<!doctype html>"), "{path}");
+        }
+        assert!(is_route_path("/about"));
+        assert!(is_route_path("/post/42"));
+        assert!(is_route_path("/about/"));
+        assert!(!is_route_path("/Cargo.toml"));
+        assert!(!is_route_path("/solarix-ssr"));
+        assert!(!is_route_path("/../Cargo.toml"));
+        assert!(!is_route_path("/__solarix/ws"));
         let _ = fs::remove_dir_all(root);
     }
 

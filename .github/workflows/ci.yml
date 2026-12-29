@@ -59,3 +59,5 @@ jobs:
         env:
           CHROMEDRIVER: /usr/bin/chromedriver
         run: scripts/verify-v020-build.sh
+      - name: v0.2.0 router gate
+        run: scripts/verify-v020-router.sh

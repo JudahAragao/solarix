@@ -6,6 +6,7 @@ pub struct Children;
 impl From<Children> for TrustedHtml { fn from(_: Children) -> Self { Self(String::new()) } }
 impl Children { pub fn from_trusted_html(_: String) -> Self { Self } }
 pub fn push_trusted_html(_: &mut String, _: TrustedHtml) {}
+pub fn finish_html(html: String) -> String { html }
 pub fn escape_text(value: &str) -> String { value.to_owned() }
 pub fn escape_attr(value: &str) -> String { value.to_owned() }
 

@@ -308,6 +308,24 @@ The server MUST NOT serve `.rsx`, `.rs`, `Cargo.toml`, `Cargo.lock`, or
 arbitrary files from `target`. Static files are served only from `public/` and
 the active build generation.
 
+### SPA fallback for client-side routing
+
+When the application uses the client-side router (`ROUTER_SPEC.md`), direct
+URL loads and browser refreshes on non-root paths (for example `/about` or
+`/post/42`) must reach the client router, not a 404. The development server
+therefore serves the active generation's `index.html` shell for any GET path
+that is not:
+
+- `/__solarix/*` (manifest, assets, WebSocket);
+- an existing file under `public/`;
+- `/` or `/index.html` (the shell itself).
+
+The shell contains the router bootstrap, which reads `window.location.pathname`
+and renders the matching route. Production serving (`solarix build`, mode
+`"ssr"`) performs route matching on the server and renders only the matched
+route; the static export (`mode = "static"`) relies on client-side routing
+after the prerendered initial route hydrates.
+
 ## 10. Client bootstrap and root lifecycle
 
 The generated client entry exposes these `wasm-bindgen` operations:
@@ -885,6 +903,10 @@ tests in the repository:
 10. The production build gate proves `solarix build` output structure, the
    absence of development material, production binary serving, and real
    browser hydration of the prerendered static export.
+11. The router gate proves route matching (`/`, `/about`, `/post/:id`, `*`),
+   parameter capture via `use_params()`, query string via `use_query()`,
+   `<Link>` navigation with `pushState`, `popstate` back/forward, page
+   replacement disposal, SSR route rendering, and hydration parity.
 
 The v0.2.0 release MUST NOT be declared complete when a gate is only manually
 observed or documented without an automated assertion.

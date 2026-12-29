@@ -298,6 +298,7 @@ fn readonly_boolean_is_correct_in_executed_ssr_output() {
 extern crate self as solarix_ssr;
 
 pub fn escape_attr(value: &str) -> String { value.to_owned() }
+pub fn finish_html(html: String) -> String { html }
 pub fn Controls() -> String {
     <input readOnly={false} value="server" />
 }
@@ -662,6 +663,73 @@ fn rustc_rejects_wrong_target_node_type() {
 #[test]
 fn rustc_rejects_unknown_prop_field() {
     rustc_rejects_fixture("unknown_prop.rsx", "no field named `unknown`");
+}
+
+#[test]
+fn rustc_rejects_invalid_route_guard_signature() {
+    rustc_rejects_fixture(
+        "invalid_guard.rsx",
+        "expected fn pointer `fn() -> Option<&str>`",
+    );
+}
+
+#[test]
+fn router_compile_errors_are_actionable() {
+    let cases = [
+        (
+            "<Router><Route path={dynamic} page={Home} /></Router>",
+            "E-ROUTE-PATH-NOT-STATIC",
+        ),
+        ("<Link href={target}>About</Link>", "E-LINK-HREF-NOT-STATIC"),
+        (
+            "<Router><Route path=\"/\" page={Home} /><Route path=\"/\" page={About} /></Router>",
+            "E-ROUTE-DUPLICATE-PATH",
+        ),
+        (
+            "<Router><Route path=\"*\" page={Home} /><Route path=\"/\" page={About} /></Router>",
+            "E-ROUTE-STAR-NOT-LAST",
+        ),
+        (
+            "<Router><Route path=\"/\" page={Home}><Route path=\"/a\" page={About} /></Route></Router>",
+            "E-ROUTE-NESTED",
+        ),
+    ];
+    for (body, expected_code) in cases {
+        let source = format!("pub fn App() -> DomNode {{ {body} }}");
+        for target in [Target::Client, Target::Ssr] {
+            let errors = compile(&source, "router.rsx", target).expect_err("router diagnostic");
+            assert_eq!(errors[0].code, expected_code, "{body}");
+        }
+    }
+}
+
+#[test]
+fn router_and_link_generate_native_calls() {
+    let source = r#"
+pub fn App() -> DomNode {
+    <main>
+        <Router>
+            <Route path="/post/:id" page={Post} guard={require_auth} scroll={true} />
+            <Route path="*" page={NotFound} />
+        </Router>
+        <Link href="/about">About</Link>
+    </main>
+}
+"#;
+    let client = client(source);
+    assert!(client.contains("::solarix_dom::router::render_router"));
+    assert!(client.contains("::solarix_dom::router::Route { path: \"/post/:id\""));
+    assert!(client.contains("guard: ::std::option::Option::Some(require_auth)"));
+    assert!(client.contains("::solarix_dom::router::handle_link_click(\"/about\""));
+    assert!(client.contains("<!--solarix:v1:rs"));
+    assert!(client.contains("<!--solarix:v1:re"));
+
+    let ssr = ssr(source);
+    assert!(ssr.contains("::solarix_ssr::render_router(&["));
+    assert!(ssr.contains("::solarix_ssr::Route { path: \"/post/:id\""));
+    assert!(ssr.contains(" href=\\\"/about\\\""));
+    assert!(ssr.contains("<!--solarix:v1:rs"));
+    assert!(ssr.contains("<!--solarix:v1:re"));
 }
 
 #[test]

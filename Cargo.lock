@@ -435,6 +435,7 @@ version = "0.2.0"
 dependencies = [
  "js-sys",
  "solarix-reactivity",
+ "solarix-ssr",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",

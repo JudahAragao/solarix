@@ -21,6 +21,7 @@ trap 'rm -f "$temporary"' EXIT
         SSR_HYDRATION_SPEC.md
         MEMORY_LIFECYCLE_SPEC.md
         DEV_SERVER_SPEC.md
+        ROUTER_SPEC.md
     )
     for index in "${!documents[@]}"; do
         document="${documents[$index]}"

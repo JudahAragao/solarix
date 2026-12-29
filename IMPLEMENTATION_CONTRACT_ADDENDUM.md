@@ -122,6 +122,13 @@ The following rules are fixed for v0.2.0:
     `static`, which prerenders and ships no binary). Development tokens left
     in the shell fail the build with an explicit diagnostic, and the build
     output must contain no development material.
+13. Client-side routing is authorized for v0.2.0 as specified in
+    `ROUTER_SPEC.md`: native `<Router>`, `<Route path="/">`, `<Link href="/">`,
+    `use_params()`, `use_query()`, and `navigate()` in `.rsx`. SSR renders the
+    route matching the request path; the client hydrates and takes over. Page
+    swaps reuse dynamic ranges with stable anchors; no page state survives a
+    route change. The development server falls back unknown paths to the
+    `index.html` shell for client-side routing.
 
 The coordinated package release is `0.2.0` for all six packages. The complete
 v0.2.0 release gates must pass before publication. The browser

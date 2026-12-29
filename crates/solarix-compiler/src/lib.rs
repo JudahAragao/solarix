@@ -9,13 +9,14 @@
 mod lex;
 mod parser;
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use lex::{
     block_comment_end, escape_attr, escape_text, event_name, is_boolean_attribute,
     line_comment_end, literal_end, rust_string_literal,
 };
-use parser::{AttrValue, Component, Element, Node, Parser, Span};
+use parser::{Attr, AttrValue, Component, Element, Node, Parser, Span};
 
 /// Compilation target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -648,6 +649,255 @@ impl Compiler<'_> {
     }
 
     // -----------------------------------------------------------------
+    // Router and link validation/extraction
+    // -----------------------------------------------------------------
+
+    fn extract_router_routes(&mut self, component: &Component) -> Option<Vec<RouteSpec>> {
+        if let Some(attr) = component.attrs.first() {
+            self.error(
+                attr.span,
+                "E-ROUTE-INVALID-ATTR",
+                format!("`<Router>` does not accept attribute `{}`", attr.name),
+            );
+            self.failed = true;
+            return None;
+        }
+        let mut routes = Vec::new();
+        let mut seen_paths = BTreeSet::new();
+        for child in &component.children {
+            let Node::Component(route) = child else {
+                self.error(
+                    child.span(),
+                    "E-ROUTE-INVALID-CHILD",
+                    "`<Router>` children must be `<Route>` declarations",
+                );
+                self.failed = true;
+                return None;
+            };
+            if !is_route_component(route) {
+                self.error(
+                    child.span(),
+                    "E-ROUTE-INVALID-CHILD",
+                    format!("`<{}>` is not a `<Route>` declaration", route.path),
+                );
+                self.failed = true;
+                return None;
+            }
+            if !route.children.is_empty() {
+                self.error(
+                    route.span,
+                    "E-ROUTE-NESTED",
+                    "nested `<Route>` children are not supported; declare composed paths at one level",
+                );
+                self.failed = true;
+                return None;
+            }
+            let spec = self.extract_route(route)?;
+            if !seen_paths.insert(spec.path.clone()) {
+                self.error(
+                    spec.path_span,
+                    "E-ROUTE-DUPLICATE-PATH",
+                    format!("duplicate route path `{}`", spec.path),
+                );
+                self.failed = true;
+                return None;
+            }
+            routes.push(spec);
+        }
+        for (index, route) in routes.iter().enumerate() {
+            if route.path == "*" && index + 1 < routes.len() {
+                self.error(
+                    route.route_span,
+                    "E-ROUTE-STAR-NOT-LAST",
+                    "the `*` fallback route must be the last `<Route>` child",
+                );
+                self.failed = true;
+                return None;
+            }
+        }
+        Some(routes)
+    }
+
+    fn extract_route(&mut self, route: &Component) -> Option<RouteSpec> {
+        let mut path_attr: Option<&Attr> = None;
+        let mut page_attr: Option<&Attr> = None;
+        let mut scroll_expr = "false".to_owned();
+        let mut guard_expr: Option<String> = None;
+        for attr in &route.attrs {
+            match attr.name.as_str() {
+                "path" => path_attr = Some(attr),
+                "page" => page_attr = Some(attr),
+                "scroll" => match &attr.value {
+                    AttrValue::Static { value } if value == "true" || value == "false" => {
+                        scroll_expr = value.clone();
+                    }
+                    AttrValue::Dynamic { expr_span } => {
+                        let (rewritten, markup_count) = self.rewrite_slot(*expr_span)?;
+                        if markup_count > 0 {
+                            self.error(
+                                *expr_span,
+                                "E-ROUTE-SCROLL-INVALID",
+                                "`scroll` must be a boolean expression",
+                            );
+                            self.failed = true;
+                            return None;
+                        }
+                        scroll_expr = rewritten.trim().to_owned();
+                    }
+                    _ => {
+                        self.error(
+                            attr.span,
+                            "E-ROUTE-SCROLL-INVALID",
+                            "`scroll` must be `true` or `false`",
+                        );
+                        self.failed = true;
+                        return None;
+                    }
+                },
+                "guard" => match &attr.value {
+                    AttrValue::Dynamic { expr_span } => {
+                        let (rewritten, markup_count) = self.rewrite_slot(*expr_span)?;
+                        if markup_count > 0 {
+                            self.error(
+                                *expr_span,
+                                "E-ROUTE-GUARD-INVALID",
+                                "`guard` must be a function path, not markup",
+                            );
+                            self.failed = true;
+                            return None;
+                        }
+                        guard_expr = Some(rewritten.trim().to_owned());
+                    }
+                    _ => {
+                        self.error(
+                            attr.span,
+                            "E-ROUTE-GUARD-INVALID",
+                            "`guard` must be a function path such as `guard={require_auth}`",
+                        );
+                        self.failed = true;
+                        return None;
+                    }
+                },
+                other => {
+                    self.error(
+                        attr.span,
+                        "E-ROUTE-INVALID-ATTR",
+                        format!("`<Route>` does not accept attribute `{other}`"),
+                    );
+                    self.failed = true;
+                    return None;
+                }
+            }
+        }
+        let Some(path_attr) = path_attr else {
+            self.error(
+                route.span,
+                "E-ROUTE-PATH-NOT-STATIC",
+                "`<Route>` requires a static string `path` attribute",
+            );
+            self.failed = true;
+            return None;
+        };
+        let AttrValue::Static { value: path } = &path_attr.value else {
+            self.error(
+                path_attr.span,
+                "E-ROUTE-PATH-NOT-STATIC",
+                "`path` must be a static string literal such as `path=\"/about\"`",
+            );
+            self.failed = true;
+            return None;
+        };
+        if path.is_empty()
+            || (path != "*" && !path.starts_with('/'))
+            || path.contains('?')
+            || path.contains('#')
+        {
+            self.error(
+                path_attr.span,
+                "E-ROUTE-PATH-INVALID",
+                format!("invalid route path `{path}`; use `/path`, `/path/:param`, or `*`"),
+            );
+            self.failed = true;
+            return None;
+        }
+        let Some(page_attr) = page_attr else {
+            self.error(
+                route.span,
+                "E-ROUTE-PAGE-MISSING",
+                "`<Route>` requires a `page={Component}` prop",
+            );
+            self.failed = true;
+            return None;
+        };
+        let AttrValue::Dynamic { expr_span } = &page_attr.value else {
+            self.error(
+                page_attr.span,
+                "E-ROUTE-PAGE-INVALID",
+                "`page` must be a component or function path such as `page={Home}`",
+            );
+            self.failed = true;
+            return None;
+        };
+        let (rewritten, markup_count) = self.rewrite_slot(*expr_span)?;
+        if markup_count > 0 {
+            self.error(
+                *expr_span,
+                "E-ROUTE-PAGE-INVALID",
+                "`page` must be a component or function path, not markup",
+            );
+            self.failed = true;
+            return None;
+        }
+        Some(RouteSpec {
+            path: path.clone(),
+            page: rewritten.trim().to_owned(),
+            scroll: scroll_expr,
+            guard: guard_expr,
+            path_span: path_attr.span,
+            route_span: route.span,
+        })
+    }
+
+    fn extract_link_href(&mut self, component: &Component) -> Option<String> {
+        let mut href: Option<String> = None;
+        for attr in &component.attrs {
+            if attr.name != "href" {
+                self.error(
+                    attr.span,
+                    "E-LINK-INVALID-ATTR",
+                    format!("`<Link>` does not accept attribute `{}`", attr.name),
+                );
+                self.failed = true;
+                return None;
+            }
+            match &attr.value {
+                AttrValue::Static { value } => href = Some(value.clone()),
+                _ => {
+                    self.error(
+                        attr.span,
+                        "E-LINK-HREF-NOT-STATIC",
+                        "`href` must be a static string literal such as `href=\"/about\"`",
+                    );
+                    self.failed = true;
+                    return None;
+                }
+            }
+        }
+        match href {
+            Some(href) => Some(href),
+            None => {
+                self.error(
+                    component.span,
+                    "E-LINK-HREF-NOT-STATIC",
+                    "`<Link>` requires a static string `href` attribute",
+                );
+                self.failed = true;
+                None
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------
     // Client code generation
     // -----------------------------------------------------------------
 
@@ -765,10 +1015,18 @@ impl Compiler<'_> {
                     self.client_emit_element(builder, element, &path);
                 }
                 Node::Component(component) => {
-                    let node_index = child_index;
-                    child_index += 2;
-                    let _ = node_index;
-                    self.client_emit_component(builder, component);
+                    if is_link_component(component) {
+                        let node_index = child_index;
+                        child_index += 1;
+                        let mut path = parent_path.to_vec();
+                        path.push(node_index);
+                        self.client_emit_link(builder, component, &path);
+                    } else {
+                        let node_index = child_index;
+                        child_index += 2;
+                        let _ = node_index;
+                        self.client_emit_component(builder, component);
+                    }
                 }
             }
         });
@@ -895,6 +1153,10 @@ impl Compiler<'_> {
     }
 
     fn client_emit_component(&mut self, builder: &mut ClientBuilder, component: &Component) {
+        if is_router_component(component) {
+            self.client_emit_router(builder, component);
+            return;
+        }
         let id = self.next_slot;
         self.next_slot += 1;
         let start_marker = format!("solarix:v1:rs{id}");
@@ -943,6 +1205,69 @@ impl Compiler<'_> {
         ));
     }
 
+    fn client_emit_router(&mut self, builder: &mut ClientBuilder, component: &Component) {
+        let Some(routes) = self.extract_router_routes(component) else {
+            return;
+        };
+        let id = self.next_slot;
+        self.next_slot += 1;
+        let start_marker = format!("solarix:v1:rs{id}");
+        let end_marker = format!("solarix:v1:re{id}");
+        builder
+            .html
+            .push_str(&format!("<!--{start_marker}--><!--{end_marker}-->"));
+        builder.resolutions.push(format!(
+            "let __solarix_rs_{id} = ::solarix_dom::find_marker(&__solarix_root, \"{start_marker}\").unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));"
+        ));
+        builder.resolutions.push(format!(
+            "let __solarix_re_{id} = ::solarix_dom::find_marker(&__solarix_root, \"{end_marker}\").unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));"
+        ));
+        let entries = routes
+            .iter()
+            .map(|route| {
+                let guard = match &route.guard {
+                    Some(expr) => format!("::std::option::Option::Some({expr})"),
+                    None => "::std::option::Option::None".to_owned(),
+                };
+                format!(
+                    "::solarix_dom::router::Route {{ path: {}, page: ({}), scroll: ({}), guard: {} }}",
+                    rust_string_literal(&route.path),
+                    route.page,
+                    route.scroll,
+                    guard
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        builder.actions.push(format!(
+            "::solarix_dom::handle_result(::solarix_dom::range_effect(&__solarix_rs_{id}, &__solarix_re_{id}, move || {{\n    ::solarix_dom::router::render_router(::std::vec![{entries}]).unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error))\n}}));"
+        ));
+    }
+
+    fn client_emit_link(
+        &mut self,
+        builder: &mut ClientBuilder,
+        component: &Component,
+        path: &[usize],
+    ) {
+        let Some(href) = self.extract_link_href(component) else {
+            return;
+        };
+        builder.html.push_str("<a");
+        builder.html.push_str(" href=\"");
+        builder.html.push_str(&escape_attr(&href));
+        builder.html.push('"');
+        let mut handle: Option<String> = None;
+        let el = self.client_element_handle(builder, &mut handle, path);
+        builder.actions.push(format!(
+            "::solarix_dom::listen(&{el}, \"click\", move |__solarix_event| ::solarix_dom::router::handle_link_click({}, &__solarix_event)).unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));",
+            rust_string_literal(&href)
+        ));
+        builder.html.push('>');
+        self.client_emit_nodes(builder, &component.children, path, 0);
+        builder.html.push_str("</a>");
+    }
+
     // -----------------------------------------------------------------
     // SSR code generation
     // -----------------------------------------------------------------
@@ -959,7 +1284,7 @@ impl Compiler<'_> {
         for statement in &builder.statements {
             push_indented(&mut code, statement, 1);
         }
-        code.push_str("    __solarix_html\n}");
+        code.push_str("    ::solarix_ssr::finish_html(__solarix_html)\n}");
         code
     }
 
@@ -1092,6 +1417,14 @@ impl Compiler<'_> {
     }
 
     fn ssr_emit_component(&mut self, builder: &mut SsrBuilder, component: &Component) {
+        if is_router_component(component) {
+            self.ssr_emit_router(builder, component);
+            return;
+        }
+        if is_link_component(component) {
+            self.ssr_emit_link(builder, component);
+            return;
+        }
         let component_slot = self.next_slot;
         self.next_slot += 1;
         self.ssr_push(builder, &format!("<!--solarix:v1:rs{component_slot}-->"));
@@ -1130,12 +1463,79 @@ impl Compiler<'_> {
         self.ssr_push(builder, &format!("<!--solarix:v1:re{component_slot}-->"));
     }
 
+    fn ssr_emit_router(&mut self, builder: &mut SsrBuilder, component: &Component) {
+        let Some(routes) = self.extract_router_routes(component) else {
+            return;
+        };
+        let component_slot = self.next_slot;
+        self.next_slot += 1;
+        self.ssr_push(builder, &format!("<!--solarix:v1:rs{component_slot}-->"));
+        let entries = routes
+            .iter()
+            .map(|route| {
+                let guard = match &route.guard {
+                    Some(expr) => format!("::std::option::Option::Some({expr})"),
+                    None => "::std::option::Option::None".to_owned(),
+                };
+                format!(
+                    "::solarix_ssr::Route {{ path: {}, page: || ::solarix_ssr::into_trusted_html(({})()), scroll: ({}), guard: {} }}",
+                    rust_string_literal(&route.path),
+                    route.page,
+                    route.scroll,
+                    guard
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        builder.statements.push(format!(
+            "::solarix_ssr::push_trusted_html(&mut __solarix_html, ::solarix_ssr::render_router(&[{entries}]));"
+        ));
+        self.ssr_push(builder, &format!("<!--solarix:v1:re{component_slot}-->"));
+    }
+
+    fn ssr_emit_link(&mut self, builder: &mut SsrBuilder, component: &Component) {
+        let Some(href) = self.extract_link_href(component) else {
+            return;
+        };
+        self.ssr_push(builder, "<a");
+        self.ssr_push(builder, &format!(" href=\"{}\"", escape_attr(&href)));
+        self.ssr_push(builder, ">");
+        self.ssr_emit_nodes(builder, &component.children);
+        self.ssr_push(builder, "</a>");
+    }
+
     fn emit_markup(&mut self, node: &Node) -> String {
         match self.target {
             Target::Client => self.client_fragment(std::slice::from_ref(node)),
             Target::Ssr => self.ssr_fragment(std::slice::from_ref(node)),
         }
     }
+}
+
+#[derive(Clone)]
+struct RouteSpec {
+    path: String,
+    page: String,
+    scroll: String,
+    guard: Option<String>,
+    path_span: Span,
+    route_span: Span,
+}
+
+fn last_component_segment(path: &str) -> &str {
+    path.rsplit("::").next().unwrap_or(path)
+}
+
+fn is_router_component(component: &Component) -> bool {
+    last_component_segment(&component.path) == "Router"
+}
+
+fn is_route_component(component: &Component) -> bool {
+    last_component_segment(&component.path) == "Route"
+}
+
+fn is_link_component(component: &Component) -> bool {
+    last_component_segment(&component.path) == "Link"
 }
 
 fn push_indented(out: &mut String, text: &str, levels: usize) {

@@ -25,6 +25,11 @@ watching, browser diagnostics, reload, and root-scoped hot replacement.
   the mode configured by `solarix.toml [build] mode` (`ssr` by default, which
   ships the production `solarix-ssr` binary; `static`, which prerenders the
   document and ships no binary);
+- a client-side router (`ROUTER_SPEC.md`) provides native `<Router>`,
+  `<Route path="/">`, `<Link href="/">`, `use_params()`, `use_query()`, and
+  `navigate()` in `.rsx`. SSR renders the route matching the request path;
+  the client hydrates and takes over. Page swaps dispose the previous page
+  scope and mount the new one; no page state survives a route change.
 - `DEV_SERVER_SPEC.md` defines build generations, the health-checked SSR child,
   diagnostic protocol, browser overlay, reload, and HMR lifecycle;
 - failed builds preserve the last known-good generation and publish no partial
@@ -62,7 +67,11 @@ The repository gates cover:
   development material in the output, production SSR binary serving (shell,
   assets, MIME types, traversal/source/binary rejection), and a real browser
   hydrating the prerendered static export (SSR markers adopted, client
-  generation attached, listeners interactive).
+  generation attached, listeners interactive);
+- `scripts/verify-v020-router.sh`: route matching (static, `:param`, `*`),
+  parameter capture via `use_params()`, query string via `use_query()`,
+  `<Link>` navigation with `pushState`, `popstate` back/forward, page
+  replacement disposal, SSR route rendering, and hydration parity.
 
 The `0.2.0` release should be tagged only after CI runs these gates. The real
 `cargo publish` to crates.io stays a manual, sequential step after tagging.

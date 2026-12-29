@@ -84,7 +84,7 @@ The following are explicitly not part of v0.1.0:
 - Multiple root nodes/fragments as a component return value. A component has exactly one root element.
 - `if:` and `for:` directives.
 - Streaming SSR, Suspense, async rendering, and server components.
-- Router, global state manager, CSS-in-JS, and built-in styling system.
+- Global state manager, CSS-in-JS, and built-in styling system.
 - Web Workers and multi-threaded reactive execution.
 - Automatic keyed reconciliation for dynamic lists.
 - Automatic form-control two-way binding. Input events and state updates are explicit Rust event handlers.

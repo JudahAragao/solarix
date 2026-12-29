@@ -35,7 +35,7 @@ The local release gates that have been run are listed in the completion report. 
 ## Global Constraints
 
 - AGENTS §3 invariants hold for every task: no VDOM, no component re-execution, no keyed diffing, `.rsx → .rs → rustc`, single-threaded `Rc/Weak/RefCell` reactivity, JSX-like syntax only.
-- AGENTS §11 out-of-scope list: nothing in this plan adds fragments, spreads, `rsx!`, directives, streaming, router, global state, or `Send`/`Sync`.
+- AGENTS §11 out-of-scope list: nothing in this plan adds fragments, spreads, `rsx!`, directives, streaming, global state, or `Send`/`Sync`.
 - No new dependencies (AGENTS §15).
 - Every task ends green on: `cargo fmt --all -- --check`, `cargo test --workspace --all-targets`, `cargo clippy --workspace --all-targets -- -D warnings`, and (for runtime tasks) `cargo check --workspace --target wasm32-unknown-unknown` + the relevant `wasm-pack test --headless --chrome` commands.
 - Determinism: no randomness/clocks/map-iteration-order in generated or hydration paths.

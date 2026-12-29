@@ -112,6 +112,25 @@ default: resolved shell, assets, and the production `solarix-ssr` binary;
 clean shell — the development server injects its bootstrap at serve time, and
 the build fails with an explicit diagnostic if development tokens remain.
 
+## Client-side router
+
+v0.2.0 includes a client-side router (`ROUTER_SPEC.md`). Declare routes
+natively in `.rsx`:
+
+```rust
+<Router>
+    <Route path="/" page={Home} />
+    <Route path="/about" page={About} />
+    <Route path="/post/:id" page={Post} />
+    <Route path="*" page={NotFound} />
+</Router>
+```
+
+Use `use_params()` for route parameters, `use_query()` for the query string,
+`<Link href="/about">` for navigation, and `navigate("/about")` for
+programmatic navigation. Page swaps dispose the previous page and mount the
+new one; no page state survives a route change.
+
 See `DEV_SERVER_SPEC.md`, `MIGRATION_GUIDE_v0.2.0.md`, and
 `RELEASE_NOTES_v0.2.0.md` for the complete development contract and release
 status.
