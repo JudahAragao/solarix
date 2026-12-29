@@ -735,7 +735,7 @@ cargo run
 
 The scaffold is one Cargo package with `src/app.rsx`, target-aware
 `src/client.rs` and `src/server.rs`, a generated `solarix-dev` host binary,
-`public/index.html`, and `solarix.toml`. The existing three-crate SSR/client
+a root `index.html` shell, and `solarix.toml`. The existing three-crate SSR/client
 workspace remains supported as an advanced layout but is not the default.
 
 The workflow must provide:

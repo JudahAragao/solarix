@@ -44,13 +44,6 @@ pub fn App() -> AppRoot {
     <div><button onClick={move |_| set_count.update(|value| *value += 1)}>Click</button><p>{count_text.get()}</p>{if count_range.get() > 0 { <span>active</span> } else { <span>idle</span> }}</div>
 }
 ''')
-index = path.parent.parent / "public/index.html"
-html = index.read_text()
-html = html.replace(
-    "    const next = payload;",
-    "    const next = payload;\n    if (window.__solarix_force_hmr_failure) throw new Error('intentional browser HMR failure');",
-)
-index.write_text(html)
 PY
 
 (

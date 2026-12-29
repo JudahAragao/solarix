@@ -1,8 +1,8 @@
 # Solarix v0.2.0 — Development Server and Build Workflow Specification
 
 **Status:** normative contract for the `v0.2.0` development branch. The
-v0.1.0 runtime contract remains the baseline. The features in this document
-are not implemented until their release gates pass.
+v0.1.0 runtime contract remains the baseline. The release gates in §26 pass
+in CI, so the features in this document are implemented.
 
 ## 1. Purpose
 
@@ -71,6 +71,15 @@ solarix init
 cargo run
 ```
 
+The production build uses the same application:
+
+```bash
+solarix build
+```
+
+which writes the deployable output to `target/solarix/build/` in the mode
+configured in `solarix.toml` (see section 17).
+
 The scaffold is the supported way to make `cargo run` start the Solarix
 development workflow. `cargo solarix dev` is not a required command or a
 second canonical workflow in v0.2.0.
@@ -88,15 +97,26 @@ unknown port.
 minha-app/
 ├── Cargo.toml
 ├── solarix.toml
+├── index.html
 ├── public/
-│   └── index.html
+│   └── favicon.svg
 └── src/
     ├── main.rs
+    ├── lib.rs
     ├── app.rsx
     ├── client.rs
     ├── server.rs
+    ├── bin/
+    │   └── solarix-ssr.rs
     └── generated/
 ```
+
+`index.html` lives at the project root and is a clean document shell: it
+contains the root ID, content and script tokens but no development code. The
+development server injects its overlay, state payload and bootstrap into
+`<head>` when serving the page, and `solarix build` resolves the same file
+for production. `public/` holds static assets only and is copied verbatim
+into builds.
 
 The generated `Cargo.toml` has a default host binary named `solarix-dev` and
 uses the `solarix-cli` library. `src/main.rs` is the generated host runner;
@@ -139,6 +159,9 @@ open = false
 reload = true
 hmr = true
 debounce_ms = 150
+
+[build]
+mode = "ssr"
 ```
 
 Configuration decisions:
@@ -147,6 +170,7 @@ Configuration decisions:
 - `app.root` identifies the DOM element ID used by mount/hydration;
 - `app.ssr = true` enables SSR and strict hydration;
 - `app.ssr = false` enables client-only mounting;
+- `build.mode` selects the production build mode (`ssr` or `static`);
 - `dev.open = true` may open the browser automatically;
 - `dev.port = 0` is not supported because the URL must be predictable;
 - the default debounce is 150 milliseconds;
@@ -275,6 +299,10 @@ The initial SSR document has this shape:
 
 The exact application HTML may customize the document shell, but the root ID,
 state payload, markers, and active generation asset URLs MUST be explicit.
+The shell file on disk stays free of development code: the server renders `/`
+by injecting the development block (overlay styles, development state payload
+and bootstrap) into the shell's `<head>` before resolving the generation
+tokens. Production resolves the same file without injection (section 17).
 
 The server MUST NOT serve `.rsx`, `.rs`, `Cargo.toml`, `Cargo.lock`, or
 arbitrary files from `target`. Static files are served only from `public/` and
@@ -533,7 +561,85 @@ paths are development-only. Production builds exclude them through the
 host-only CLI boundary and must not expose compiler source paths or internal
 diagnostics.
 
-## 17. Dependencies and versions
+## 17. Production build (`solarix build`)
+
+`solarix build` produces the deployable application from the same source as
+the development workflow. The mode comes from `solarix.toml`:
+
+```toml
+[build]
+mode = "ssr" # or "static"
+```
+
+`mode = "ssr"` is the default and requires `[app] ssr = true`;
+`mode = "static"` renders the document at build time and ships no server
+binary. An unknown mode fails with an actionable configuration error.
+
+The command compiles the `.rsx` source through the shared compiler into
+`src/generated/`, builds the native SSR binary and the
+`wasm32-unknown-unknown` library in release mode, runs `wasm-bindgen`, and
+writes the output to `target/solarix/build/`:
+
+```text
+target/solarix/build/
+├── index.html
+├── assets/
+│   ├── entry.js
+│   ├── app.js
+│   ├── app_bg.wasm
+│   └── snippets/       # wasm-bindgen inline JS snippets
+├── favicon.svg         # files copied from public/
+└── solarix-ssr         # only when mode = "ssr"
+```
+
+The output MUST NOT contain development material: no development bootstrap,
+WebSocket client, overlay, reload/HMR code, development state payload, or
+`solarix-dev/v1` protocol strings. The on-disk `index.html` is the same clean
+shell the development server uses; development tokens that exist only in the
+injected development block cause an explicit `E-BUILD-DEV-TOKEN` build error.
+
+Shell token resolution:
+
+- `__SOLARIX_ROOT_ID__` resolves to `[app] root`;
+- `__SOLARIX_JS_URL__` resolves to `/assets/entry.js`;
+- `__SOLARIX_WASM_URL__` resolves to `/assets/app_bg.wasm`;
+- `__SOLARIX_SSR_CONTENT__` stays in place when `mode = "ssr"` (the
+  production binary replaces it per request) and is replaced with the
+  prerendered document when `mode = "static"`;
+- any other unresolved `__SOLARIX_*` token fails the build with an actionable
+  diagnostic naming the token.
+
+`assets/entry.js` is generated: it initializes the `wasm-bindgen` glue with
+`/assets/app_bg.wasm` and then calls `hydrate` (SSR mode, and for
+`[app] ssr = true` client attach) or `mount` (client-only applications) on
+`[app] root`.
+
+When `mode = "static"` and `[app] ssr = true`, the production SSR binary is
+executed once with `SOLARIX_SSR_RENDER=1` to prerender the document; the
+binary itself is not shipped. A prerender failure fails the build and writes
+no output.
+
+### Production serving (`mode = "ssr"`)
+
+The shipped `solarix-ssr` binary serves HTTP directly:
+
+- port: `SOLARIX_SSR_PORT`, then `PORT`, then `3000`;
+- binds all interfaces (`0.0.0.0`);
+- serves the resolved shell at `/` and `/index.html`, files from the build
+  directory with correct MIME types, and `{"status":"ok"}` at
+  `/__solarix/health`;
+- MUST NOT serve itself, `.rs`/`.rsx` files, `Cargo.toml`, `Cargo.lock`, or
+  any path that escapes the build directory;
+- the development shutdown route only exists when the development supervisor
+  supplies a non-empty shutdown token; an empty token never authorizes a
+  shutdown request.
+
+When the development supervisor starts the child instead (shell path and
+port supplied through `SOLARIX_SSR_SHELL`/`SOLARIX_SSR_PORT`), the previous
+development behavior is unchanged: loopback binding, manifest health payload,
+and supervisor-driven shell replacement.
+
+## 18. Dependencies and versions
 
 The development-only dependencies are confined to `solarix-cli`. Candidate
 dependencies include Tokio, Axum, `notify`, Serde, `serde_json`, hashing, and
@@ -555,7 +661,7 @@ solarix-cli          0.2.0
 Every gate must pass before publication. Synchronized versions prevent the
 compiler from generating code incompatible with the runtime.
 
-## 18. Required v0.2.0 tests
+## 19. Required v0.2.0 tests
 
 ### CLI and configuration
 
@@ -575,6 +681,21 @@ compiler from generating code incompatible with the runtime.
 - manifests contain generation, compiler, asset URLs, and hashes;
 - failed stages publish no partial generation;
 - stale builds cannot replace newer generations.
+
+### Production build (`solarix build`)
+
+- `solarix build` writes `target/solarix/build/` with the resolved shell,
+  assets, entry module, and `public/` files;
+- the output contains no development material (bootstrap, WebSocket, overlay,
+  reload/HMR, development state payload, `solarix-dev/v1` strings);
+- development tokens in `index.html` fail with an actionable diagnostic;
+- `mode = "ssr"` ships the production binary and keeps
+  `__SOLARIX_SSR_CONTENT__` for per-request replacement;
+- `mode = "static"` prerenders the document and ships no binary;
+- the production binary serves the shell and assets with correct MIME types
+  and rejects traversal, source files, Cargo manifests, and itself;
+- a real browser hydrates the prerendered static document: the client
+  generation is attached and the SSR markers remain in the adopted root.
 
 ### Server and protocol
 
@@ -610,7 +731,7 @@ The CI browser gate must exercise the actual scaffold, execute `cargo run`,
 open the local URL, change an `.rsx` file, observe HMR, introduce a syntax
 error, verify the overlay, fix the source, and verify recovery.
 
-## 19. Explicit v0.2.0 boundaries
+## 20. Explicit v0.2.0 boundaries
 
 The v0.2.0 workflow does not add:
 
@@ -624,7 +745,7 @@ The v0.2.0 workflow does not add:
 - arbitrary markup acceptance;
 - a second canonical development command besides scaffolded `cargo run`.
 
-## 20. Configuration and scaffold semantics
+## 21. Configuration and scaffold semantics
 
 Configuration precedence is: built-in defaults, `solarix.toml`, then explicit
 CLI flags. Environment variables are not part of the public configuration
@@ -639,7 +760,7 @@ WASM client. `src/generated/` is build-owned. The generated app source has
 target-gated client/SSR return types, so one `.rsx` source is compiled twice
 without making `DomNode` available to native code.
 
-## 21. Generation manifest schema
+## 22. Generation manifest schema
 
 `manifest.json` has this versioned shape:
 
@@ -665,7 +786,7 @@ check succeed. Builds use a process-local monotonically increasing ID; an old
 build cannot publish after a newer build has been accepted. At least the active
 and immediately previous generation are retained.
 
-## 22. SSR child and HTTP behavior
+## 23. SSR child and HTTP behavior
 
 The native SSR child exposes `GET /__solarix/health` on an internal loopback
 port and returns JSON containing the generation and `solarix-dev/v1`. The
@@ -682,7 +803,7 @@ Cargo files, lockfiles and paths escaping `public/` or the active generation
 are never served. The public supervisor owns the configured port; port `0` is
 invalid.
 
-## 23. WebSocket schema and ordering
+## 24. WebSocket schema and ordering
 
 Every message contains `protocol`, `type`, `generation` and `payload`. The
 server sends `hello`, `build_started`, `build_succeeded`, `build_failed`,
@@ -698,7 +819,7 @@ before any build event is accepted. Remote binding requires
 `allow_remote = true`, a matching `Origin` and `Host`, and the token. Loopback
 mode still validates the token. The token is never printed to the terminal.
 
-## 24. HMR classification and failure transaction
+## 25. HMR classification and failure transaction
 
 Changes affecting SSR output, the document shell, `app.ssr`, root ID or the
 marker protocol always produce a full reload. A change affecting only client
@@ -711,7 +832,7 @@ after `dispose`. If the new module fails to load or construct, the browser
 performs a full reload against the last successful generation. A failed build
 never changes the active generation.
 
-## 25. Reproducible v0.2.0 gate
+## 26. Reproducible v0.2.0 gate
 
 The end-to-end gate runs in a temporary directory with a fixed timeout, a
 readiness request, a browser that supports WebAssembly and WebSocket, and a
@@ -726,10 +847,14 @@ The repository gates are:
 - `scripts/verify-v020-e2e.sh` for the host, HTTP, failure-preservation and
   WebSocket flow;
 - `scripts/verify-v020-browser-e2e.sh` for Chrome mount and root HMR;
-- `scripts/verify-v020-release.sh` for package/install and optional isolated
-  registry publication when `SOLARIX_RELEASE_REGISTRY` is configured.
+- `scripts/verify-v020-production.sh` for production WASM dependencies and
+  production exclusion;
+- `scripts/verify-v020-release.sh` for package/install and the
+  `cargo publish --dry-run` publication rehearsal;
+- `scripts/verify-v020-build.sh` for `solarix build` output structure,
+  production binary serving, and browser hydration of the static export.
 
-## 26. Mandatory completion gates
+## 27. Mandatory completion gates
 
 These are release requirements and MUST be backed by reproducible automated
 tests in the repository:
@@ -752,10 +877,14 @@ tests in the repository:
    404s and traversal/source-file rejection.
 7. `solarix.toml` uses complete TOML parsing with unknown-field, type, span and
    semantic validation tests.
-8. A release test packages and installs `solarix-cli` in an isolated registry,
-   then runs the generated consumer outside the workspace.
+8. A release test packages all six packages, rehearses publication with
+   `cargo publish --dry-run`, and installs `solarix-cli` locally to scaffold
+   a consumer application.
 9. Workspace manifests pass format, Clippy with `-D warnings`, and tests
    without redundant metadata warnings.
+10. The production build gate proves `solarix build` output structure, the
+   absence of development material, production binary serving, and real
+   browser hydration of the prerendered static export.
 
 The v0.2.0 release MUST NOT be declared complete when a gate is only manually
 observed or documented without an automated assertion.

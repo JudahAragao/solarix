@@ -85,8 +85,8 @@ Any MUST-level change requires updating the relevant spec, plan, questionnaire, 
 
 The v0.2.0 branch adds a development workflow without changing the v0.1.0
 rendering architecture. `DEV_SERVER_SPEC.md` is normative for the host
-development process, watcher, browser diagnostics, reload, and root-level hot
-replacement.
+development process, watcher, browser diagnostics, reload, root-level hot
+replacement, and the production build.
 
 The following rules are fixed for v0.2.0:
 
@@ -113,6 +113,15 @@ The following rules are fixed for v0.2.0:
     and bind to loopback by default, with an explicit token for the WebSocket.
 11. The browser bootstrap exposes `mount`, `hydrate`, and `dispose`; hydration
     remains strict and never activates a partial root.
+12. Development and production are separated at the file level: the scaffold's
+    root `index.html` is a clean shell with no development code, the
+    development server injects its bootstrap, overlay, and state payload at
+    serve time, and `solarix build` resolves the same shell into
+    `target/solarix/build/` with the mode selected by `solarix.toml [build]
+    mode` (`ssr` default, which ships the production `solarix-ssr` binary;
+    `static`, which prerenders and ships no binary). Development tokens left
+    in the shell fail the build with an explicit diagnostic, and the build
+    output must contain no development material.
 
 The coordinated package release is `0.2.0` for all six packages. The complete
 v0.2.0 release gates must pass before publication. The browser

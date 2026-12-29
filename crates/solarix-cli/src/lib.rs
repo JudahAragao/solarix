@@ -68,6 +68,21 @@ impl From<serde_json::Error> for DevError {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildMode {
+    Ssr,
+    Static,
+}
+
+impl fmt::Display for BuildMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ssr => f.write_str("ssr"),
+            Self::Static => f.write_str("static"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub source: PathBuf,
@@ -80,6 +95,7 @@ pub struct Config {
     pub hmr: bool,
     pub debounce_ms: u64,
     pub allow_remote: bool,
+    pub build_mode: BuildMode,
 }
 
 impl Default for Config {
@@ -95,6 +111,7 @@ impl Default for Config {
             hmr: true,
             debounce_ms: 150,
             allow_remote: false,
+            build_mode: BuildMode::Ssr,
         }
     }
 }
@@ -143,6 +160,18 @@ impl Config {
         let defaults = Self::default();
         let app = parsed.app.unwrap_or_default();
         let dev = parsed.dev.unwrap_or_default();
+        let build = parsed.build.unwrap_or_default();
+        let build_mode = match build.mode.as_deref() {
+            None | Some("ssr") => BuildMode::Ssr,
+            Some("static") => BuildMode::Static,
+            Some(other) => {
+                return Err(DevError::Diagnostics(vec![config_key_error(
+                    source,
+                    "mode",
+                    &format!("invalid build.mode `{other}`; expected \"ssr\" or \"static\""),
+                )]));
+            }
+        };
         let host = dev
             .host
             .unwrap_or_else(|| defaults.host.to_string())
@@ -165,6 +194,7 @@ impl Config {
             hmr: dev.hmr.unwrap_or(defaults.hmr),
             debounce_ms: dev.debounce_ms.unwrap_or(defaults.debounce_ms),
             allow_remote: dev.allow_remote.unwrap_or(defaults.allow_remote),
+            build_mode,
         };
         let _ = root;
         validate_config(&config, Some(source)).map_err(DevError::Diagnostics)?;
@@ -266,6 +296,13 @@ fn source_line(source: &str, line: usize) -> Option<String> {
 struct RawConfig {
     app: Option<RawAppConfig>,
     dev: Option<RawDevConfig>,
+    build: Option<RawBuildConfig>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBuildConfig {
+    mode: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -511,6 +548,7 @@ pub fn run_from_env() -> Result<(), DevError> {
         }
         "init" => scaffold(Path::new("."), true),
         "dev" => run_dev(&mut args),
+        "build" => run_build(&mut args),
         "--version" | "-V" => {
             println!("solarix-cli {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -523,14 +561,14 @@ pub fn run_from_env() -> Result<(), DevError> {
             run_dev(&mut std::iter::once(option.to_owned()).chain(args))
         }
         other => Err(DevError::Message(format!(
-            "unknown command `{other}`; use `solarix new`, `solarix init` or `solarix dev`"
+            "unknown command `{other}`; use `solarix new`, `solarix init`, `solarix dev` or `solarix build`"
         ))),
     }
 }
 
 fn print_help() {
     println!(
-        "solarix new <dir>\nsolarix init\nsolarix dev [--host HOST] [--port PORT] [--open] [--no-hmr]"
+        "solarix new <dir>\nsolarix init\nsolarix dev [--host HOST] [--port PORT] [--open] [--no-hmr]\nsolarix build"
     );
 }
 
@@ -649,6 +687,248 @@ fn install_signal_handlers() {}
 fn stop_requested(state: &Arc<Mutex<SupervisorState>>) -> bool {
     TERMINATE_REQUESTED.load(Ordering::Relaxed)
         || state.lock().map(|guard| guard.stopped).unwrap_or(true)
+}
+
+/// Builds the deployable application into `target/solarix/build`.
+///
+/// The mode comes from `solarix.toml [build] mode`: `ssr` ships the resolved
+/// shell, assets and the production SSR binary; `static` prerenders the
+/// document and ships no binary. The output never contains development code.
+fn run_build(args: &mut impl Iterator<Item = String>) -> Result<(), DevError> {
+    if let Some(option) = args.next() {
+        return Err(DevError::Message(format!(
+            "unknown build option `{option}`; `solarix build` takes no options — the mode is set in {CONFIG_FILE} under [build] mode"
+        )));
+    }
+    let root = std::env::current_dir()?;
+    let config = Config::load(&root)?;
+    let mode = config.build_mode;
+    if mode == BuildMode::Ssr && !config.ssr {
+        return Err(DevError::Diagnostics(vec![DiagnosticMessage::new(
+            "build",
+            "E-BUILD-CONFIG",
+            "build.mode = \"ssr\" requires [app] ssr = true; use mode = \"static\" for a client-only application",
+            0,
+        )]));
+    }
+
+    // Validate the shell before the expensive compilation steps.
+    let shell_path = root.join("index.html");
+    let shell = fs::read_to_string(&shell_path).map_err(|error| {
+        DevError::Diagnostics(vec![DiagnosticMessage {
+            phase: "build".into(),
+            code: "E-BUILD-SHELL".into(),
+            message: format!(
+                "cannot read index.html: {error}; `solarix new`/`solarix init` generates it, and existing applications must move their shell from public/index.html (see MIGRATION_GUIDE_v0.2.0.md)"
+            ),
+            file: Some("index.html".into()),
+            line: None,
+            column: None,
+            end_line: None,
+            end_column: None,
+            source: None,
+            generation: 0,
+            generated: false,
+        }])
+    })?;
+    render_production_shell(&shell, &config, mode, None)?;
+
+    // Compile the `.rsx` sources into the generated Rust files, exactly as the
+    // development supervisor does, so the build is self-contained.
+    let source_path = root.join(&config.source);
+    let source = fs::read_to_string(&source_path).map_err(|error| {
+        DevError::Diagnostics(vec![DiagnosticMessage {
+            phase: "build".into(),
+            code: "E-SOURCE-READ".into(),
+            message: format!("cannot read {}: {error}", config.source.display()),
+            file: Some(config.source.display().to_string()),
+            line: None,
+            column: None,
+            end_line: None,
+            end_column: None,
+            source: None,
+            generation: 0,
+            generated: false,
+        }])
+    })?;
+    let source_file = config.source.to_string_lossy().replace('\\', "/");
+    let client = compile_artifact(&source, &source_file, Target::Client)
+        .map_err(|items| compiler_diagnostics(items, 0))?;
+    let ssr = compile_artifact(&source, &source_file, Target::Ssr)
+        .map_err(|items| compiler_diagnostics(items, 0))?;
+    atomic_write(
+        &root.join("src/generated/app_client.rs"),
+        client.code.as_bytes(),
+    )?;
+    atomic_write(&root.join("src/generated/app_ssr.rs"), ssr.code.as_bytes())?;
+
+    run_cargo_build(
+        &root,
+        &["build", "--release", "--bin", "solarix-ssr"],
+        "SSR release build",
+        &ssr.source_map,
+        0,
+        "src/generated/app_ssr.rs",
+    )?;
+    ensure_wasm_target(0)?;
+    run_cargo_build(
+        &root,
+        &[
+            "build",
+            "--release",
+            "--lib",
+            "--target",
+            "wasm32-unknown-unknown",
+        ],
+        "WASM release build",
+        &client.source_map,
+        0,
+        "src/generated/app_client.rs",
+    )?;
+    verify_wasm_bindgen_version(&root, 0)?;
+
+    let out = root.join("target/solarix/build");
+    let _ = fs::remove_dir_all(&out);
+    fs::create_dir_all(out.join("assets"))?;
+
+    let wasm = root
+        .join("target/wasm32-unknown-unknown/release")
+        .join(format!("{}.wasm", package_name(&root)));
+    let bindgen_dir = out.join(".bindgen");
+    let mut bindgen = Bindgen::new();
+    bindgen
+        .input_path(&wasm)
+        .out_name("app")
+        .web(true)
+        .map_err(|error| {
+            DevError::Diagnostics(vec![DiagnosticMessage::new(
+                "wasm-bindgen",
+                "E-BINDGEN",
+                error.to_string(),
+                0,
+            )])
+        })?;
+    bindgen.generate(&bindgen_dir).map_err(|error| {
+        DevError::Diagnostics(vec![DiagnosticMessage::new(
+            "wasm-bindgen",
+            "E-BINDGEN",
+            format!("wasm-bindgen failed: {error}"),
+            0,
+        )])
+    })?;
+    // The full bindgen output ships: the glue, the wasm and the inline JS
+    // snippets (for example solarix-reactivity's) that the generated module
+    // resolves relative to its own URL.
+    copy_directory(&bindgen_dir, &out.join("assets"))?;
+    let _ = fs::remove_dir_all(&bindgen_dir);
+
+    // The entry module loads the glue and attaches the client to the shell.
+    let action = if mode == BuildMode::Ssr || config.ssr {
+        "hydrate"
+    } else {
+        "mount"
+    };
+    let entry = format!(
+        "import init, {{ {action} }} from \"./app.js\";\n\nconst main = async () => {{\n    await init({{ module_or_path: \"/assets/app_bg.wasm\" }});\n    await {action}(\"{}\");\n}};\n\nmain().catch((error) => {{\n    console.error(\"Solarix bootstrap failed\", error);\n}});\n",
+        config.root
+    );
+    atomic_write(&out.join("assets/entry.js"), entry.as_bytes())?;
+
+    // Static assets are copied first; the shell is written last so it always
+    // owns `/index.html`.
+    let public_dir = root.join("public");
+    if public_dir.is_dir() {
+        copy_directory(&public_dir, &out)?;
+    }
+
+    let document = match mode {
+        BuildMode::Ssr => render_production_shell(&shell, &config, BuildMode::Ssr, None)?,
+        BuildMode::Static => {
+            let prerendered = if config.ssr {
+                prerender_ssr(&root)?
+            } else {
+                String::new()
+            };
+            render_production_shell(&shell, &config, BuildMode::Static, Some(&prerendered))?
+        }
+    };
+    atomic_write(&out.join("index.html"), document.as_bytes())?;
+
+    if mode == BuildMode::Ssr {
+        let binary = format!("solarix-ssr{}", std::env::consts::EXE_SUFFIX);
+        let source = root.join("target/release").join(&binary);
+        if !source.is_file() {
+            return Err(DevError::Diagnostics(vec![DiagnosticMessage::new(
+                "build",
+                "E-BUILD-BINARY",
+                format!("expected compiled binary at {}", source.display()),
+                0,
+            )]));
+        }
+        fs::copy(&source, out.join(&binary)).map_err(|error| {
+            DevError::Diagnostics(vec![DiagnosticMessage::new(
+                "build",
+                "E-BUILD-BINARY",
+                format!("cannot copy {binary} into the build output: {error}"),
+                0,
+            )])
+        })?;
+    }
+
+    println!("solarix build ({mode}) wrote {}", out.display());
+    if mode == BuildMode::Ssr {
+        println!(
+            "serve it with {}",
+            out.join(format!("solarix-ssr{}", std::env::consts::EXE_SUFFIX))
+                .display()
+        );
+    }
+    Ok(())
+}
+
+/// Renders the application once through the compiled SSR binary, which acts
+/// as a build tool: `SOLARIX_SSR_RENDER=1` makes it print the document to
+/// stdout instead of serving HTTP.
+fn prerender_ssr(root: &Path) -> Result<String, DevError> {
+    let binary = format!("solarix-ssr{}", std::env::consts::EXE_SUFFIX);
+    let executable = root.join("target/release").join(&binary);
+    if !executable.is_file() {
+        return Err(DevError::Diagnostics(vec![DiagnosticMessage::new(
+            "build",
+            "E-BUILD-BINARY",
+            format!("expected compiled binary at {}", executable.display()),
+            0,
+        )]));
+    }
+    let output = Command::new(&executable)
+        .env("SOLARIX_SSR_RENDER", "1")
+        .current_dir(root)
+        .output()
+        .map_err(|error| {
+            DevError::Diagnostics(vec![DiagnosticMessage::new(
+                "build",
+                "E-BUILD-PRERENDER",
+                format!("cannot run SSR binary for prerendering: {error}"),
+                0,
+            )])
+        })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(DevError::Diagnostics(vec![DiagnosticMessage::new(
+            "build",
+            "E-BUILD-PRERENDER",
+            format!("SSR prerender failed\n{stderr}"),
+            0,
+        )]));
+    }
+    String::from_utf8(output.stdout).map_err(|_| {
+        DevError::Diagnostics(vec![DiagnosticMessage::new(
+            "build",
+            "E-BUILD-PRERENDER",
+            "SSR prerender output is not UTF-8",
+            0,
+        )])
+    })
 }
 
 fn scaffold(path: &Path, init: bool) -> Result<(), DevError> {
@@ -770,57 +1050,10 @@ fn apply_workspace_root(files: Vec<(&'static str, String)>) -> Vec<(&'static str
         .collect()
 }
 
-fn scaffold_files(name: &str) -> Vec<(&'static str, String)> {
-    let version = env!("CARGO_PKG_VERSION");
-    vec![
-        ("Cargo.toml", format!(r##"[package]
-name = "{name}"
-version = "0.1.0"
-edition = "2024"
-default-run = "solarix-dev"
-
-[lib]
-crate-type = ["cdylib", "rlib"]
-
-[[bin]]
-name = "solarix-dev"
-path = "src/main.rs"
-
-[[bin]]
-name = "solarix-ssr"
-path = "src/bin/solarix-ssr.rs"
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-solarix = "{version}"
-solarix-dom = {{ version = "{version}" }}
-web-sys = {{ version = "0.3", features = ["AddEventListenerOptions", "Attr", "Document", "DocumentFragment", "Element", "Event", "EventListenerOptions", "EventTarget", "HtmlElement", "HtmlButtonElement", "HtmlFieldSetElement", "HtmlInputElement", "HtmlOptionElement", "HtmlSelectElement", "HtmlTemplateElement", "HtmlTextAreaElement", "Node", "NamedNodeMap", "Text", "Window"] }}
-wasm-bindgen = "=0.2.131"
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-solarix-cli = "{version}"
-solarix = "{version}"
-solarix-ssr = "{version}"
-"##)),
-        ("solarix.toml", r##"[app]
-source = "src/app.rsx"
-root = "app"
-ssr = true
-
-[dev]
-host = "127.0.0.1"
-port = 3000
-open = false
-reload = true
-hmr = true
-debounce_ms = 150
-"##
-        .to_owned()),
-        ("public/index.html", r##"<!doctype html>
-<html>
-<head>
-    <meta charset="utf-8">
-    <title>Solarix App</title>
-    <style>
+/// Development-only shell material: overlay styles, the development state
+/// payload and the bootstrap client. `solarix dev` injects it into the head
+/// at serve time, so the on-disk `index.html` never contains development code.
+const DEV_SHELL_BLOCK: &str = r##"    <style>
         #solarix-dev-overlay {
             position: fixed; z-index: 2147483647; inset: 0; margin: 0;
             padding: 2rem; background: #210f14; color: #ffd7df;
@@ -836,9 +1069,6 @@ debounce_ms = 150
             margin: 0; white-space: pre-wrap; font: inherit;
         }
     </style>
-</head>
-<body>
-    <div id="__SOLARIX_ROOT_ID__">__SOLARIX_SSR_CONTENT__</div>
     <script id="__solarix-state" type="application/json">__SOLARIX_STATE__</script>
     <script type="module">
 const bootstrap = {
@@ -944,6 +1174,7 @@ const loadModule = async (js, wasm) => {
 
 const replaceRoot = async (payload) => {
     const next = payload;
+    if (window.__solarix_force_hmr_failure) throw new Error('intentional browser HMR failure');
     if (!next || typeof next.js !== 'string' || typeof next.wasm !== 'string') {
         throw new Error('HMR payload is missing asset URLs');
     }
@@ -1069,21 +1300,91 @@ bootstrapApp().catch(error => {
     console.error('Solarix bootstrap failed', error);
     overlayDiagnostics([{ phase: 'bootstrap', code: 'E-BOOTSTRAP', message: String(error?.message || error) }]);
 });
-    </script>
+    </script>"##;
+
+fn scaffold_files(name: &str) -> Vec<(&'static str, String)> {
+    let version = env!("CARGO_PKG_VERSION");
+    vec![
+        ("Cargo.toml", format!(r##"[package]
+name = "{name}"
+version = "0.1.0"
+edition = "2024"
+default-run = "solarix-dev"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "solarix-dev"
+path = "src/main.rs"
+
+[[bin]]
+name = "solarix-ssr"
+path = "src/bin/solarix-ssr.rs"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+solarix = "{version}"
+solarix-dom = {{ version = "{version}" }}
+web-sys = {{ version = "0.3", features = ["AddEventListenerOptions", "Attr", "Document", "DocumentFragment", "Element", "Event", "EventListenerOptions", "EventTarget", "HtmlElement", "HtmlButtonElement", "HtmlFieldSetElement", "HtmlInputElement", "HtmlOptionElement", "HtmlSelectElement", "HtmlTemplateElement", "HtmlTextAreaElement", "Node", "NamedNodeMap", "Text", "Window"] }}
+wasm-bindgen = "=0.2.131"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+solarix-cli = "{version}"
+solarix = "{version}"
+solarix-ssr = "{version}"
+
+# Generated dynamic SSR code calls `solarix_ssr` only when the template has
+# dynamic slots, so cargo's unused-dependency lint would false-positive on a
+# static scaffold.
+[lints.cargo]
+unused_dependencies = "allow"
+"##)),
+        ("solarix.toml", r##"[app]
+source = "src/app.rsx"
+root = "app"
+ssr = true
+
+[dev]
+host = "127.0.0.1"
+port = 3000
+open = false
+reload = true
+hmr = true
+debounce_ms = 150
+
+[build]
+mode = "ssr"
+"##
+        .to_owned()),
+        ("index.html", r##"<!doctype html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Solarix App</title>
+    <link rel="icon" href="/favicon.svg">
+</head>
+<body>
+    <div id="__SOLARIX_ROOT_ID__">__SOLARIX_SSR_CONTENT__</div>
+    <script type="module" src="__SOLARIX_JS_URL__"></script>
 </body>
 </html>
+"##
+        .to_owned()),
+        ("public/favicon.svg", r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#ffd7df"/><circle cx="16" cy="16" r="10" fill="#210f14"/></svg>
 "##
         .to_owned()),
         ("src/main.rs", "fn main() -> Result<(), solarix_cli::DevError> { solarix_cli::run_from_env() }\n".to_owned()),
         ("src/lib.rs", "#[cfg(target_arch = \"wasm32\")]\nmod client;\n#[cfg(target_arch = \"wasm32\")]\npub use client::{dispose, hydrate, mount, unmount};\n#[cfg(not(target_arch = \"wasm32\"))]\npub mod server;\n".to_owned()),
         ("src/app.rsx", r##"#[cfg(target_arch = "wasm32")]
+#[allow(non_snake_case)]
 pub fn App() -> solarix::DomNode {
-    return (<div class="solarix-app"><h1>Solarix</h1><p>Development scaffold</p></div>);
+    return <div class="solarix-app"><h1>Solarix</h1><p>Development scaffold</p></div>;
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[allow(non_snake_case)]
 pub fn App() -> String {
-    return (<div class="solarix-app"><h1>Solarix</h1><p>Development scaffold</p></div>);
+    return <div class="solarix-app"><h1>Solarix</h1><p>Development scaffold</p></div>;
 }
 "##
         .to_owned()),
@@ -1167,7 +1468,7 @@ pub fn unmount() -> Result<(), JsValue> {
         (
             "src/bin/solarix-ssr.rs",
             format!(
-                "use solarix::prelude::*;\ninclude!(\"../generated/app_ssr.rs\");\nfn main() {{\n    if let Err(error) = {name}::server::serve(App()) {{\n        eprintln!(\"solarix SSR: {{error}}\");\n        std::process::exit(1);\n    }}\n}}\n"
+                "#[allow(unused_imports)]\nuse solarix::prelude::*;\ninclude!(\"../generated/app_ssr.rs\");\nfn main() {{\n    if let Err(error) = {name}::server::serve(App()) {{\n        eprintln!(\"solarix SSR: {{error}}\");\n        std::process::exit(1);\n    }}\n}}\n"
             ),
         ),
         ("src/generated/.gitkeep", String::new()),
@@ -1196,6 +1497,21 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), DevError> {
         )));
     }
     Ok(())
+}
+
+fn package_name(root: &Path) -> String {
+    root.file_name()
+        .and_then(|x| x.to_str())
+        .unwrap_or("app")
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '_' {
+                ch.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>()
 }
 
 fn build_generation(
@@ -1304,19 +1620,7 @@ fn build_generation_inner(
 
     verify_wasm_bindgen_version(root, generation)?;
 
-    let package_name = root
-        .file_name()
-        .and_then(|x| x.to_str())
-        .unwrap_or("app")
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || ch == '_' {
-                ch.to_ascii_lowercase()
-            } else {
-                '_'
-            }
-        })
-        .collect::<String>();
+    let package_name = package_name(root);
     let wasm = root
         .join("target/wasm32-unknown-unknown/debug")
         .join(format!("{package_name}.wasm"));
@@ -1819,25 +2123,30 @@ fn source_map_json(client: &CompileArtifact, ssr: &CompileArtifact) -> serde_jso
 
 /// Runs the generated native SSR entry point.
 ///
-/// Without `SOLARIX_SSR_PORT` this is a one-shot renderer, which is useful for
-/// production binaries. During development the supervisor supplies the port
-/// and optional shell path, and the same child becomes a health-checked
-/// loopback HTTP server.
+/// `SOLARIX_SSR_RENDER=1` renders once to stdout, which is how
+/// `solarix build` prerenders static output. Otherwise the process serves
+/// HTTP. During development the supervisor supplies the port, shell path and
+/// shutdown token and the server binds loopback; in production the port comes
+/// from `SOLARIX_SSR_PORT`, then `PORT`, defaulting to 3000, the server binds
+/// all interfaces, and it serves the shell and assets that sit next to the
+/// executable.
 pub fn run_ssr_server(html: String) -> Result<(), DevError> {
-    let Some(port) = std::env::var_os("SOLARIX_SSR_PORT") else {
+    if std::env::var_os("SOLARIX_SSR_RENDER").is_some() {
         print!("{html}");
         return Ok(());
-    };
-    let port = port
-        .to_string_lossy()
-        .parse::<u16>()
-        .map_err(|_| DevError::Message("invalid SOLARIX_SSR_PORT".into()))?;
+    }
+    let dev_mode = std::env::var_os("SOLARIX_SSR_SHELL").is_some();
+    let port = resolve_ssr_port(
+        std::env::var("SOLARIX_SSR_PORT").ok(),
+        std::env::var("PORT").ok(),
+    )?;
     let generation = std::env::var("SOLARIX_SSR_GENERATION")
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(0);
     let protocol = std::env::var("SOLARIX_SSR_PROTOCOL").unwrap_or_else(|_| DEV_PROTOCOL.into());
     let shutdown_token = std::env::var("SOLARIX_SSR_SHUTDOWN_TOKEN").unwrap_or_default();
+    let build_root = production_shell_root();
     let document = match std::env::var_os("SOLARIX_SSR_SHELL") {
         Some(path) => {
             let shell = fs::read_to_string(PathBuf::from(path)).map_err(|error| {
@@ -1845,10 +2154,25 @@ pub fn run_ssr_server(html: String) -> Result<(), DevError> {
             })?;
             shell.replace("__SOLARIX_SSR_CONTENT__", &html)
         }
-        None => html.clone(),
+        None => match &build_root {
+            Some(base) => fs::read_to_string(base.join("index.html"))
+                .map_err(|error| {
+                    DevError::Message(format!("cannot read production shell: {error}"))
+                })?
+                .replace("__SOLARIX_SSR_CONTENT__", &html),
+            None => html.clone(),
+        },
     };
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+    let bind = if dev_mode {
+        Ipv4Addr::LOCALHOST
+    } else {
+        Ipv4Addr::UNSPECIFIED
+    };
+    let listener = TcpListener::bind((bind, port))
         .map_err(|error| DevError::Message(format!("cannot bind SSR port {port}: {error}")))?;
+    if !dev_mode {
+        println!("solarix SSR listening on http://{bind}:{port}");
+    }
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
         let mut buffer = [0u8; 8192];
@@ -1864,7 +2188,11 @@ pub fn run_ssr_server(html: String) -> Result<(), DevError> {
             .split('?')
             .next()
             .unwrap_or("/");
-        if path == "/__solarix/shutdown"
+        // The shutdown token only exists in development; an empty token must
+        // never authorize a shutdown request.
+        if dev_mode
+            && !shutdown_token.is_empty()
+            && path == "/__solarix/shutdown"
             && header(&request, "X-Solarix-Shutdown-Token") == Some(shutdown_token.as_str())
         {
             let response = http_response("200 OK", "text/plain", b"shutting down");
@@ -1872,27 +2200,60 @@ pub fn run_ssr_server(html: String) -> Result<(), DevError> {
             return Ok(());
         }
         let (status, content_type, body) = match path {
-            "/__solarix/health" => (
-                "200 OK",
-                "application/json",
-                serde_json::to_vec(&serde_json::json!({
-                    "status": "ok",
-                    "generation": generation,
-                    "protocol": protocol,
-                }))
-                .unwrap_or_else(|_| b"{\"status\":\"error\"}".to_vec()),
-            ),
+            "/__solarix/health" => {
+                if dev_mode {
+                    (
+                        "200 OK",
+                        "application/json",
+                        serde_json::to_vec(&serde_json::json!({
+                            "status": "ok",
+                            "generation": generation,
+                            "protocol": protocol,
+                        }))
+                        .unwrap_or_else(|_| b"{\"status\":\"error\"}".to_vec()),
+                    )
+                } else {
+                    (
+                        "200 OK",
+                        "application/json",
+                        b"{\"status\":\"ok\"}".to_vec(),
+                    )
+                }
+            }
             "/" | "/index.html" => (
                 "200 OK",
                 "text/html; charset=utf-8",
                 document.as_bytes().to_vec(),
             ),
-            _ => ("404 Not Found", "text/plain", b"not found".to_vec()),
+            _ => match build_root
+                .as_ref()
+                .filter(|_| !dev_mode)
+                .and_then(|base| serve_build_file(path, base))
+            {
+                Some((content_type, bytes)) => ("200 OK", content_type, bytes),
+                None => ("404 Not Found", "text/plain", b"not found".to_vec()),
+            },
         };
         let response = http_response(status, content_type, &body);
         let _ = stream.write_all(&response);
     }
     Ok(())
+}
+
+/// The build output directory next to the running production executable,
+/// present only when `solarix build` placed a shell there.
+fn production_shell_root() -> Option<PathBuf> {
+    let executable = std::env::current_exe().ok()?;
+    let base = executable.parent()?;
+    base.join("index.html")
+        .is_file()
+        .then(|| base.to_path_buf())
+}
+
+fn serve_build_file(path: &str, base: &Path) -> Option<(&'static str, Vec<u8>)> {
+    let file = build_file_path(path, base)?;
+    let bytes = fs::read(file).ok()?;
+    Some((content_type(path), bytes))
 }
 
 struct RenderedShell {
@@ -1925,8 +2286,8 @@ fn render_shell_template(
             return Err(DevError::Diagnostics(vec![DiagnosticMessage {
                 phase: "server".into(),
                 code: "E-SHELL-TOKEN".into(),
-                message: format!("public/index.html is missing required token {token}"),
-                file: Some("public/index.html".into()),
+                message: format!("index.html is missing required token {token}"),
+                file: Some("index.html".into()),
                 line: None,
                 column: None,
                 end_line: None,
@@ -1957,6 +2318,134 @@ fn render_shell_template(
         .replace("__SOLARIX_STATE__", &state))
 }
 
+fn inject_dev_block(shell: &str) -> String {
+    match shell.find("</head>") {
+        Some(index) => format!("{}{DEV_SHELL_BLOCK}{}", &shell[..index], &shell[index..]),
+        None => format!("{shell}\n{DEV_SHELL_BLOCK}"),
+    }
+}
+
+/// Resolves the on-disk `index.html` into the production document shell.
+///
+/// Development tokens are rejected because they only exist inside the block
+/// that `solarix dev` injects at serve time. In `ssr` mode the
+/// `__SOLARIX_SSR_CONTENT__` token stays in place for the production SSR
+/// binary to replace per request; in `static` mode it is replaced with the
+/// prerendered document.
+fn render_production_shell(
+    shell: &str,
+    config: &Config,
+    mode: BuildMode,
+    prerendered: Option<&str>,
+) -> Result<String, DevError> {
+    const DEV_TOKENS: [&str; 5] = [
+        "__SOLARIX_GENERATION__",
+        "__SOLARIX_SSR__",
+        "__SOLARIX_HMR__",
+        "__SOLARIX_RELOAD__",
+        "__SOLARIX_STATE__",
+    ];
+    let found: Vec<&str> = DEV_TOKENS
+        .iter()
+        .copied()
+        .filter(|token| shell.contains(token))
+        .collect();
+    if !found.is_empty() {
+        return Err(DevError::Diagnostics(vec![DiagnosticMessage {
+            phase: "build".into(),
+            code: "E-BUILD-DEV-TOKEN".into(),
+            message: format!(
+                "index.html contains development token(s): {}; development tokens are injected by `solarix dev` — remove the development block from index.html (see MIGRATION_GUIDE_v0.2.0.md)",
+                found.join(", ")
+            ),
+            file: Some("index.html".into()),
+            line: None,
+            column: None,
+            end_line: None,
+            end_column: None,
+            source: None,
+            generation: 0,
+            generated: false,
+        }]));
+    }
+    let mut resolved = shell
+        .replace("__SOLARIX_ROOT_ID__", &config.root)
+        .replace("__SOLARIX_JS_URL__", "/assets/entry.js")
+        .replace("__SOLARIX_WASM_URL__", "/assets/app_bg.wasm");
+    if mode == BuildMode::Static {
+        resolved = resolved.replace("__SOLARIX_SSR_CONTENT__", prerendered.unwrap_or_default());
+    }
+    let mut leftovers = BTreeSet::new();
+    let mut cursor = 0;
+    while let Some(found) = resolved[cursor..].find("__SOLARIX_") {
+        let start = cursor + found;
+        let end = resolved[start..]
+            .char_indices()
+            .take_while(|(_, c)| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
+            .map(|(index, c)| index + c.len_utf8())
+            .last()
+            .map(|length| start + length)
+            .unwrap_or(start);
+        let token = &resolved[start..end];
+        if !(mode == BuildMode::Ssr && token == "__SOLARIX_SSR_CONTENT__") {
+            leftovers.insert(token.to_owned());
+        }
+        cursor = end.max(start + 1);
+    }
+    if !leftovers.is_empty() {
+        return Err(DevError::Diagnostics(vec![DiagnosticMessage {
+            phase: "build".into(),
+            code: "E-BUILD-TOKEN".into(),
+            message: format!(
+                "index.html contains unresolved token(s): {}",
+                leftovers.into_iter().collect::<Vec<_>>().join(", ")
+            ),
+            file: Some("index.html".into()),
+            line: None,
+            column: None,
+            end_line: None,
+            end_column: None,
+            source: None,
+            generation: 0,
+            generated: false,
+        }]));
+    }
+    Ok(resolved)
+}
+
+/// Resolves a production static-file request against the build output.
+///
+/// The shared `public_file_path` rules already deny traversal, source files
+/// and Cargo manifests; extensionless files (the deployed binary) are denied
+/// here, and the shell itself is owned by the `/index.html` route.
+fn build_file_path(path: &str, base: &Path) -> Option<PathBuf> {
+    let candidate = public_file_path(path, base)?;
+    if candidate.extension().is_some() {
+        Some(candidate)
+    } else {
+        None
+    }
+}
+
+fn resolve_ssr_port(
+    dev_port: Option<String>,
+    platform_port: Option<String>,
+) -> Result<u16, DevError> {
+    if let Some(value) = dev_port {
+        return value.parse::<u16>().map_err(|_| {
+            DevError::Message(format!(
+                "invalid SOLARIX_SSR_PORT `{value}`; expected a port number"
+            ))
+        });
+    }
+    if let Some(value) = platform_port {
+        return value.parse::<u16>().map_err(|_| {
+            DevError::Message(format!("invalid PORT `{value}`; expected a port number"))
+        });
+    }
+    Ok(3000)
+}
+
 fn render_html(
     root: &Path,
     config: &Config,
@@ -1966,13 +2455,15 @@ fn render_html(
     wasm_url: &str,
     generation_root: &Path,
 ) -> Result<RenderedShell, DevError> {
-    let shell_path = root.join("public/index.html");
+    let shell_path = root.join("index.html");
     let shell = fs::read_to_string(&shell_path).map_err(|error| {
         DevError::Diagnostics(vec![DiagnosticMessage {
             phase: "server".into(),
             code: "E-SHELL-READ".into(),
-            message: format!("cannot read public/index.html: {error}"),
-            file: Some("public/index.html".into()),
+            message: format!(
+                "cannot read index.html: {error}; `solarix new`/`solarix init` generates it, and existing applications must move their shell from public/index.html (see MIGRATION_GUIDE_v0.2.0.md)"
+            ),
+            file: Some("index.html".into()),
             line: None,
             column: None,
             end_line: None,
@@ -1982,7 +2473,13 @@ fn render_html(
             generated: false,
         }])
     })?;
-    let template = render_shell_template(&shell, config, generation, js_url, wasm_url)?;
+    let template = render_shell_template(
+        &inject_dev_block(&shell),
+        config,
+        generation,
+        js_url,
+        wasm_url,
+    )?;
     if !config.ssr {
         return Ok(RenderedShell {
             html: template.replace("__SOLARIX_SSR_CONTENT__", ""),
@@ -2032,27 +2529,7 @@ fn render_html(
                 generation,
             )])
         })?;
-    let health = (|| -> Result<(), DevError> {
-        for attempt in 0..30 {
-            if let Ok(body) = request_ssr(port, "/__solarix/health")
-                && let Ok(value) = serde_json::from_str::<serde_json::Value>(&body)
-                && value.get("status").and_then(|v| v.as_str()) == Some("ok")
-                && value.get("generation").and_then(|v| v.as_u64()) == Some(generation)
-                && value.get("protocol").and_then(|v| v.as_str()) == Some(DEV_PROTOCOL)
-            {
-                return Ok(());
-            }
-            if attempt < 29 {
-                thread::sleep(Duration::from_millis(166));
-            }
-        }
-        Err(DevError::Diagnostics(vec![DiagnosticMessage::new(
-            "ssr",
-            "E-SSR-HEALTH",
-            "native SSR child did not become healthy within 5 seconds (30 attempts)",
-            generation,
-        )]))
-    })();
+    let health = wait_for_ssr_health(port, generation, 30, Duration::from_millis(166));
     if let Err(error) = health {
         let _ = ssr.kill();
         let _ = ssr.wait();
@@ -2151,6 +2628,33 @@ fn request_ssr(port: u16, path: &str) -> Result<String, DevError> {
     }
     String::from_utf8(bytes[separator + 4..].to_vec())
         .map_err(|_| DevError::Message("SSR output is not UTF-8".into()))
+}
+
+fn wait_for_ssr_health(
+    port: u16,
+    generation: u64,
+    attempts: u32,
+    delay: Duration,
+) -> Result<(), DevError> {
+    for attempt in 0..attempts {
+        if let Ok(body) = request_ssr(port, "/__solarix/health")
+            && let Ok(value) = serde_json::from_str::<serde_json::Value>(&body)
+            && value.get("status").and_then(|v| v.as_str()) == Some("ok")
+            && value.get("generation").and_then(|v| v.as_u64()) == Some(generation)
+            && value.get("protocol").and_then(|v| v.as_str()) == Some(DEV_PROTOCOL)
+        {
+            return Ok(());
+        }
+        if attempt + 1 < attempts {
+            thread::sleep(delay);
+        }
+    }
+    Err(DevError::Diagnostics(vec![DiagnosticMessage::new(
+        "ssr",
+        "E-SSR-HEALTH",
+        format!("native SSR child did not become healthy after {attempts} attempts"),
+        generation,
+    )]))
 }
 
 fn watch_loop(root: PathBuf, config: Config, state: Arc<Mutex<SupervisorState>>) {
@@ -3411,12 +3915,7 @@ mod tests {
         let before = BTreeMap::from([(PathBuf::from("src/server.rs"), (1, 1))]);
         let after = BTreeMap::from([(PathBuf::from("src/server.rs"), (2, 1))]);
         assert_eq!(classify_changes(&before, &after), (false, true));
-        for file in [
-            "src/app.rsx",
-            "public/index.html",
-            "solarix.toml",
-            "Cargo.toml",
-        ] {
+        for file in ["src/app.rsx", "index.html", "solarix.toml", "Cargo.toml"] {
             let before = BTreeMap::from([(PathBuf::from(file), (1, 1))]);
             let after = BTreeMap::from([(PathBuf::from(file), (2, 1))]);
             let (client, ssr) = classify_changes(&before, &after);
@@ -3547,13 +4046,55 @@ mod tests {
     }
 
     #[test]
+    fn scaffold_app_source_generates_warning_free_rust() {
+        let root = temp_dir("scaffold-warnings");
+        scaffold_at(&root, false).expect("scaffold");
+        let source = fs::read_to_string(root.join("src/app.rsx")).expect("read app.rsx");
+        for target in [Target::Client, Target::Ssr] {
+            let artifact = compile_artifact(&source, "src/app.rsx", target)
+                .unwrap_or_else(|diagnostics| panic!("{target:?} failed: {diagnostics:?}"));
+            assert!(
+                !artifact.code.contains("return ("),
+                "{target:?} must not generate a parenthesized return: {}",
+                artifact.code
+            );
+            assert!(
+                artifact.code.contains("#[allow(non_snake_case)]"),
+                "{target:?} generated code must allow component-style fn names"
+            );
+        }
+        let ssr_bin =
+            fs::read_to_string(root.join("src/bin/solarix-ssr.rs")).expect("read ssr bin");
+        assert!(
+            ssr_bin.contains("#[allow(unused_imports)]")
+                && ssr_bin.contains("use solarix::prelude::*;"),
+            "solarix-ssr bin must import the prelude for `.rsx` code while silencing the static-scaffold warning"
+        );
+        let manifest = fs::read_to_string(root.join("Cargo.toml")).expect("read Cargo.toml");
+        let native_section = manifest
+            .split("[target.'cfg(not(target_arch = \"wasm32\"))'.dependencies]")
+            .nth(1)
+            .expect("native dependency section");
+        assert!(
+            native_section.contains("solarix = "),
+            "native dependencies must include `solarix` so the prelude resolves for `.rsx` code"
+        );
+        assert!(
+            manifest.contains("[lints.cargo]\nunused_dependencies = \"allow\""),
+            "scaffold must silence the false-positive unused-dependency lint for static templates"
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn scaffold_creates_one_package_and_does_not_overwrite() {
         let root = temp_dir("scaffold");
         scaffold_at(&root, false).expect("scaffold");
         for file in [
             "Cargo.toml",
             "solarix.toml",
-            "public/index.html",
+            "index.html",
+            "public/favicon.svg",
             "src/main.rs",
             "src/lib.rs",
             "src/app.rsx",
@@ -3563,6 +4104,10 @@ mod tests {
         ] {
             assert!(root.join(file).is_file(), "missing {file}");
         }
+        assert!(
+            !root.join("public/index.html").exists(),
+            "the shell lives at the project root, not under public/"
+        );
         let error = scaffold(&root, false).expect_err("non-empty destination");
         assert!(error.to_string().contains("not empty"));
         fs::write(root.join("src/app.rsx"), "user source").expect("write");
@@ -3587,7 +4132,8 @@ mod tests {
     fn shell_template_requires_tokens_and_switches_client_only_mode() {
         let root = temp_dir("shell");
         scaffold_at(&root, false).expect("scaffold");
-        let shell = fs::read_to_string(root.join("public/index.html")).expect("shell");
+        let shell = fs::read_to_string(root.join("index.html")).expect("shell");
+        let shell = inject_dev_block(&shell);
         let config = Config {
             root: "custom-root".into(),
             ssr: false,
@@ -3624,6 +4170,142 @@ mod tests {
             .expect_err("missing tokens");
         assert!(error.to_string().contains("required token"));
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn scaffold_shell_is_clean_and_dev_block_is_injected() {
+        let root = temp_dir("clean-shell");
+        scaffold_at(&root, false).expect("scaffold");
+        let shell = fs::read_to_string(root.join("index.html")).expect("shell");
+        for dev_marker in [
+            "solarix-dev-overlay",
+            "WebSocket",
+            "__solarix_force_hmr_failure",
+            "__SOLARIX_HMR__",
+            "__SOLARIX_STATE__",
+        ] {
+            assert!(
+                !shell.contains(dev_marker),
+                "shell contains dev marker {dev_marker}"
+            );
+        }
+        for token in [
+            "__SOLARIX_ROOT_ID__",
+            "__SOLARIX_SSR_CONTENT__",
+            "__SOLARIX_JS_URL__",
+        ] {
+            assert!(shell.contains(token), "shell missing {token}");
+        }
+        let injected = inject_dev_block(&shell);
+        for dev_marker in [
+            "solarix-dev-overlay",
+            "__solarix_force_hmr_failure",
+            "__SOLARIX_HMR__",
+            "__SOLARIX_STATE__",
+            "solarix-dev/v1",
+        ] {
+            assert!(
+                injected.contains(dev_marker),
+                "dev block missing {dev_marker}"
+            );
+        }
+        let style = injected.find("solarix-dev-overlay").expect("overlay");
+        let head = injected.find("</head>").expect("head close");
+        assert!(style < head, "dev block must be injected into the head");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn build_mode_is_parsed_and_validated() {
+        let config =
+            Config::from_toml("[build]\nmode = \"static\"\n", Path::new(".")).expect("static mode");
+        assert_eq!(config.build_mode, BuildMode::Static);
+        let config = Config::from_toml("", Path::new(".")).expect("default config");
+        assert_eq!(config.build_mode, BuildMode::Ssr);
+        let error =
+            Config::from_toml("[build]\nmode = \"spa\"\n", Path::new(".")).expect_err("bad mode");
+        assert!(error.to_string().contains("mode"));
+    }
+
+    #[test]
+    fn production_shell_resolves_assets_and_rejects_dev_tokens() {
+        let root = temp_dir("prod-shell");
+        scaffold_at(&root, false).expect("scaffold");
+        let shell = fs::read_to_string(root.join("index.html")).expect("shell");
+        let config = Config::default();
+
+        let ssr =
+            render_production_shell(&shell, &config, BuildMode::Ssr, None).expect("ssr shell");
+        assert!(ssr.contains("src=\"/assets/entry.js\""), "entry loader");
+        assert!(
+            ssr.contains("__SOLARIX_SSR_CONTENT__"),
+            "runtime placeholder kept"
+        );
+        assert!(ssr.contains("id=\"app\""), "root id resolved");
+        for token in ["__SOLARIX_JS_URL__", "__SOLARIX_ROOT_ID__"] {
+            assert!(!ssr.contains(token), "leftover {token}");
+        }
+
+        let stat =
+            render_production_shell(&shell, &config, BuildMode::Static, Some("<div>pre</div>"))
+                .expect("static shell");
+        assert!(
+            stat.contains("<div>pre</div>"),
+            "prerendered content injected"
+        );
+        assert!(!stat.contains("__SOLARIX_SSR_CONTENT__"), "token replaced");
+
+        let dirty = shell.replace(
+            "<title>Solarix App</title>",
+            "<title>Solarix App</title><script>const h = __SOLARIX_HMR__;</script>",
+        );
+        let error = render_production_shell(&dirty, &config, BuildMode::Ssr, None)
+            .expect_err("dev token in shell");
+        assert!(error.to_string().contains("__SOLARIX_HMR__"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn production_static_file_paths_deny_executable_and_traversal() {
+        let base = Path::new("/srv/build");
+        assert_eq!(
+            build_file_path("/assets/app.js", base),
+            Some(base.join("assets/app.js"))
+        );
+        assert_eq!(
+            build_file_path("/favicon.svg", base),
+            Some(base.join("favicon.svg"))
+        );
+        assert_eq!(
+            build_file_path("/solarix-ssr", base),
+            None,
+            "extensionless binary"
+        );
+        assert_eq!(build_file_path("/Cargo.toml", base), None);
+        assert_eq!(
+            build_file_path("/index.html", base),
+            None,
+            "shell route owns it"
+        );
+        assert_eq!(build_file_path("/../Cargo.toml", base), None, "traversal");
+        assert_eq!(build_file_path("/src/app.rsx", base), None);
+    }
+
+    #[test]
+    fn ssr_port_prefers_dev_override_then_platform_port_then_default() {
+        assert_eq!(
+            resolve_ssr_port(Some("39999".into()), Some("8080".into())).expect("dev"),
+            39999
+        );
+        assert_eq!(
+            resolve_ssr_port(None, Some("8080".into())).expect("platform"),
+            8080
+        );
+        assert_eq!(resolve_ssr_port(None, None).expect("default"), 3000);
+        let error = resolve_ssr_port(Some("not-a-port".into()), None).expect_err("invalid");
+        assert!(error.to_string().contains("SOLARIX_SSR_PORT"));
+        let error = resolve_ssr_port(None, Some("not-a-port".into())).expect_err("invalid");
+        assert!(error.to_string().contains("PORT"));
     }
 
     #[test]
@@ -3794,6 +4476,193 @@ mod tests {
         guard.shutdown();
         assert!(guard.stopped);
         assert!(guard.active.is_none());
+        drop(guard);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn atomic_write_replaces_content_and_leaves_no_temp_files() {
+        let root = temp_dir("atomic");
+        let path = root.join("nested/asset.txt");
+        atomic_write(&path, b"first").expect("first write");
+        atomic_write(&path, b"second-longer").expect("second write");
+        assert_eq!(fs::read(&path).expect("read"), b"second-longer");
+        let leftovers: Vec<String> = fs::read_dir(root.join("nested"))
+            .expect("dir")
+            .filter_map(|entry| {
+                entry
+                    .ok()
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            })
+            .filter(|name| name.contains(".tmp"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temp files left behind: {leftovers:?}"
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn atomic_write_reports_failure_and_removes_temp_when_target_is_a_directory() {
+        let root = temp_dir("atomic-fail");
+        let path = root.join("blocked");
+        fs::create_dir_all(&path).expect("dir");
+        let error = atomic_write(&path, b"bytes").expect_err("rename onto a directory must fail");
+        match error {
+            DevError::Message(message) => {
+                assert!(
+                    message.contains("cannot atomically publish"),
+                    "unexpected error: {message}"
+                );
+            }
+            other => panic!("unexpected error variant: {other:?}"),
+        }
+        let leftovers: Vec<String> = fs::read_dir(&root)
+            .expect("dir")
+            .filter_map(|entry| {
+                entry
+                    .ok()
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            })
+            .filter(|name| name.contains(".tmp"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temp files left behind: {leftovers:?}"
+        );
+        assert!(path.is_dir(), "target directory must remain untouched");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    fn serve_health_body_once(body: String) -> (u16, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
+        let port = listener.local_addr().expect("local addr").port();
+        let handle = thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+            let mut request = [0u8; 512];
+            let _ = stream.read(&mut request);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+        (port, handle)
+    }
+
+    fn health_body(generation: u64, protocol: &str) -> String {
+        format!(r#"{{"status":"ok","generation":{generation},"protocol":"{protocol}"}}"#)
+    }
+
+    fn expect_health_error(result: Result<(), DevError>, generation: u64) {
+        match result {
+            Err(DevError::Diagnostics(items)) => {
+                let item = items
+                    .iter()
+                    .find(|item| item.code == "E-SSR-HEALTH")
+                    .unwrap_or_else(|| panic!("missing E-SSR-HEALTH in {items:?}"));
+                assert_eq!(item.phase, "ssr");
+                assert_eq!(item.generation, generation);
+            }
+            other => panic!("expected E-SSR-HEALTH diagnostic, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ssr_health_check_fails_with_explicit_diagnostic_when_child_never_answers() {
+        let port = {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
+            listener.local_addr().expect("local addr").port()
+        };
+        let result = wait_for_ssr_health(port, 7, 2, Duration::from_millis(1));
+        expect_health_error(result, 7);
+    }
+
+    #[test]
+    fn ssr_health_check_rejects_child_with_wrong_generation() {
+        let (port, server) = serve_health_body_once(health_body(999, DEV_PROTOCOL));
+        let result = wait_for_ssr_health(port, 7, 2, Duration::from_millis(1));
+        let _ = server.join();
+        expect_health_error(result, 7);
+    }
+
+    #[test]
+    fn ssr_health_check_rejects_child_with_wrong_protocol() {
+        let (port, server) = serve_health_body_once(health_body(7, "solarix-dev/v2"));
+        let result = wait_for_ssr_health(port, 7, 2, Duration::from_millis(1));
+        let _ = server.join();
+        expect_health_error(result, 7);
+    }
+
+    #[test]
+    fn ssr_health_check_accepts_healthy_child_with_matching_generation() {
+        let (port, server) = serve_health_body_once(health_body(7, DEV_PROTOCOL));
+        wait_for_ssr_health(port, 7, 1, Duration::from_millis(1))
+            .expect("healthy child must be accepted");
+        let _ = server.join();
+    }
+
+    fn process_alive(pid: u32) -> bool {
+        Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    #[test]
+    fn publish_generation_stops_previous_ssr_child_when_replacing_active_generation() {
+        let root = temp_dir("swap");
+        let previous_child = Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn stand-in SSR child");
+        let previous_pid = previous_child.id();
+        let state = Arc::new(Mutex::new(SupervisorState {
+            active: Some(Generation {
+                id: 1,
+                path: root.join("gen1"),
+                manifest: test_manifest(1, b"js", b"wasm"),
+                html: "<div></div>".into(),
+                ssr_child: Some(previous_child),
+                ssr_port: None,
+                ssr_shutdown_token: String::new(),
+            }),
+            next_generation: 2,
+            ..SupervisorState::default()
+        }));
+        publish_generation(
+            &root,
+            &Config::default(),
+            &state,
+            Generation {
+                id: 2,
+                path: root.join("gen2"),
+                manifest: test_manifest(2, b"js", b"wasm"),
+                html: String::new(),
+                ssr_child: None,
+                ssr_port: None,
+                ssr_shutdown_token: String::new(),
+            },
+            true,
+            false,
+        );
+        {
+            let guard = state.lock().expect("state");
+            assert_eq!(guard.active.as_ref().map(|active| active.id), Some(2));
+            assert_eq!(guard.build_state, BuildState::Active(2));
+        }
+        assert!(
+            !process_alive(previous_pid),
+            "previous SSR child must be stopped after the swap"
+        );
+        let mut guard = state.lock().expect("state");
+        guard.shutdown();
         drop(guard);
         let _ = fs::remove_dir_all(root);
     }

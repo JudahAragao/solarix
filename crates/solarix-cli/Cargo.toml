@@ -20,4 +20,7 @@ serde_json = "1.0.157"
 toml = "0.5.11"
 solarix-compiler = { version = "0.2.0", path = "../solarix-compiler" }
 wasm-bindgen-cli-support = "=0.2.131"
+
+# `libc` backs the `#[cfg(unix)]` signal handlers only.
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"

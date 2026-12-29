@@ -18,6 +18,13 @@ watching, browser diagnostics, reload, and root-scoped hot replacement.
 - `solarix new` creates a one-package consumer application whose normal command
   is `cargo run`; `solarix init` initializes an existing directory without
   overwriting conflicting files;
+- the document shell is a clean root `index.html` with no development code;
+  the development server injects its bootstrap, overlay, and state payload at
+  serve time, and `solarix build` resolves the same file for production;
+- `solarix build` writes the deployable output to `target/solarix/build/` in
+  the mode configured by `solarix.toml [build] mode` (`ssr` by default, which
+  ships the production `solarix-ssr` binary; `static`, which prerenders the
+  document and ships no binary);
 - `DEV_SERVER_SPEC.md` defines build generations, the health-checked SSR child,
   diagnostic protocol, browser overlay, reload, and HMR lifecycle;
 - failed builds preserve the last known-good generation and publish no partial
@@ -49,8 +56,13 @@ The repository gates cover:
 - `scripts/verify-v020-production.sh`: production WASM dependency and
   development-identifier exclusion;
 - `scripts/verify-v020-release.sh`: local package validation and install, plus
-  the isolated registry publish/install/consumer flow when
-  `SOLARIX_RELEASE_REGISTRY` is configured.
+  a `cargo publish --dry-run` publication rehearsal for the packages whose
+  workspace dependencies already exist on crates.io;
+- `scripts/verify-v020-build.sh`: `solarix build` output structure, absence of
+  development material in the output, production SSR binary serving (shell,
+  assets, MIME types, traversal/source/binary rejection), and a real browser
+  hydrating the prerendered static export (SSR markers adopted, client
+  generation attached, listeners interactive).
 
-The `0.2.0` release should be tagged only after CI runs these gates and the
-isolated-registry job succeeds when a registry is configured.
+The `0.2.0` release should be tagged only after CI runs these gates. The real
+`cargo publish` to crates.io stays a manual, sequential step after tagging.

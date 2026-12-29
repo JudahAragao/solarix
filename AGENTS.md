@@ -391,6 +391,15 @@ generation, WASM/`wasm-bindgen` assets, a health-checked native SSR child,
 atomic generations, structured terminal/browser diagnostics, full reload, and
 root-scoped hot replacement.
 
+The branch is also authorized to implement `solarix build` as specified in
+`DEV_SERVER_SPEC.md`: it writes the deployable application to
+`target/solarix/build/` in the mode from `solarix.toml [build] mode` (`ssr`
+default, `static` for prerendered output). The scaffold's root `index.html`
+is a clean shell with no development code — the development server injects
+its bootstrap, overlay, and state payload at serve time, and the build
+resolves the same file for production. Development tokens in the shell must
+fail the build with an explicit diagnostic.
+
 These features are development tooling and do not relax the v0.1.0 runtime
 invariants. In particular, hot replacement must dispose the old root before
 activating the new one, must not introduce a Virtual DOM or keyed
@@ -412,9 +421,10 @@ The v0.2.0 operational decisions are fixed as follows:
 - Native `create_effect` runs synchronously on creation. Native writes outside a
   batch flush synchronously; writes inside a batch flush when the outer batch
   exits. WASM writes schedule one microtask.
-- A cleanup panic is captured while the remaining cleanups run; the first
-  native panic is resumed after cleanup. Recoverable WASM construction errors
-  remain `Result`/`JsValue` values.
+- A cleanup panic is captured while the remaining cleanups run; native
+  cleanup panics are returned as `ScopeDisposeError::CleanupPanicked` after
+  the cleanup pass. Recoverable WASM construction errors remain
+  `Result`/`JsValue` values.
 - The generation manifest and WebSocket envelopes are versioned JSON schemas.
   Unknown fields are tolerated for forward compatibility; unknown protocol or
   message versions are rejected.
@@ -499,8 +509,11 @@ Before considering v0.2.0 ready, tests must also exist for:
   generation flow;
 - `scripts/verify-v020-browser-e2e.sh` passes with ChromeDriver for real root
   mount, HMR disposal/activation, and HMR event classification;
-- `scripts/verify-v020-release.sh` passes locally and, in release CI, with
-  `SOLARIX_RELEASE_REGISTRY` set for an isolated registry package/install test;
+- `scripts/verify-v020-release.sh` passes, packaging all six packages and
+  rehearsing publication with `cargo publish --dry-run`;
+- `scripts/verify-v020-build.sh` passes, proving `solarix build` output
+  structure, absence of development material, production binary serving, and
+  real browser hydration of the prerendered static export;
 - HTTP traversal, binary assets, MIME types, complete TOML parsing, WebSocket
   frame limits, protocol errors, and Cargo JSON diagnostic remapping have
   dedicated assertions.

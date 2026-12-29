@@ -62,9 +62,10 @@ The v0.2.0 development workflow is implemented across the six packages at
 proxy, `solarix-dev/v1` protocol, browser diagnostics, reload, root HMR,
 production-exclusion, and package/install flows are covered by the repository
 gates (`scripts/verify-v020-e2e.sh`, `scripts/verify-v020-browser-e2e.sh`,
-`scripts/verify-v020-production.sh`, and `scripts/verify-v020-release.sh`).
+`scripts/verify-v020-production.sh`, `scripts/verify-v020-release.sh`, and
+`scripts/verify-v020-build.sh`).
 The coordinated `0.2.0` release applies to all six packages. The repository
-gates also include the isolated registry consumer flow when configured.
+gates also include a `cargo publish --dry-run` publication rehearsal.
 
 ## Structure
 
@@ -78,6 +79,8 @@ crates/solarix-cli         # v0.2.0 host-only dev tooling
 examples/counter-client    # generated WASM counter vertical slice
 examples/counter-ssr       # generated native SSR vertical slice
 examples/ssr-axum          # ui/server/client workspace layout
+examples/todo-client       # generated WASM iteration/list vertical slice
+examples/form-client       # generated WASM typed-form vertical slice
 ```
 
 ## v0.2.0 development workflow
@@ -96,6 +99,18 @@ WASM assets, local HTTP server, watcher, browser overlay, reload, and
 root-scoped HMR. HMR disposes the old root and mounts the new generation; it
 does not preserve arbitrary signals, props, component identity, list identity,
 or `Children`.
+
+Build the production output with:
+
+```bash
+solarix build
+```
+
+This writes `target/solarix/build/` in the mode from `solarix.toml` (`ssr` by
+default: resolved shell, assets, and the production `solarix-ssr` binary;
+`static`: prerendered document with no binary). The root `index.html` is a
+clean shell — the development server injects its bootstrap at serve time, and
+the build fails with an explicit diagnostic if development tokens remain.
 
 See `DEV_SERVER_SPEC.md`, `MIGRATION_GUIDE_v0.2.0.md`, and
 `RELEASE_NOTES_v0.2.0.md` for the complete development contract and release

@@ -24,6 +24,43 @@ solarix init
 cargo run
 ```
 
+## The document shell moves to the project root
+
+Early v0.2.0 scaffolds placed the shell at `public/index.html` and inlined the
+development bootstrap, overlay, and state payload in that file. The shell now
+lives at the project root as `index.html` and contains no development code:
+`solarix dev` injects the development block when serving the page, and
+`solarix build` resolves the same file for production.
+
+To migrate an existing scaffolded application:
+
+```bash
+git mv public/index.html index.html
+```
+
+Remove any inlined development `<style>`/`<script>` block (overlay,
+`WebSocket`, `__SOLARIX_*` development tokens) from the moved file; the
+injected block replaces it. Keep `public/` for static assets only — files
+there are copied verbatim into builds.
+
+## Production builds
+
+```bash
+solarix build
+```
+
+writes the deployable application to `target/solarix/build/`. The mode comes
+from `solarix.toml`:
+
+```toml
+[build]
+mode = "ssr" # default: resolved shell + assets + production solarix-ssr binary
+# mode = "static"  # prerendered document, no server binary
+```
+
+A shell that still contains development tokens fails the build with an
+actionable diagnostic instead of shipping development code.
+
 ## What remains unchanged
 
 - `.rsx` remains constrained Rust plus JSX-like markup;
@@ -51,6 +88,8 @@ automatic HMR state serialization are not supported.
 The v0.2.0 development workflow is implemented in the six packages at
 `0.2.0`. The repository gates exercise the scaffold, `cargo run`
 startup, SSR/WASM generation, atomic publication, WebSocket protocol,
-diagnostics overlay, root HMR, production exclusion, and package/install flow.
+diagnostics overlay, root HMR, production exclusion, package/install flow,
+and the `solarix build` production output including browser hydration of the
+static export.
 Consumers who need the released v0.1.0 runtime contract can continue using the
 manual `solarix-c` workflow from the v0.1.0 examples.
