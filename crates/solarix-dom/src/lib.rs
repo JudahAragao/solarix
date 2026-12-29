@@ -944,6 +944,19 @@ fn hydration_target_active() -> bool {
     HYDRATION_TARGETS.with(|targets| !targets.borrow().is_empty())
 }
 
+/// Advances the topmost hydration target cursor by `count` nodes.
+///
+/// Called by `resolve_path` during hydration so that every statically resolved
+/// element is accounted for when `with_hydration_target` validates that all
+/// existing nodes between range anchors were adopted.
+fn advance_hydration_cursor(count: usize) {
+    HYDRATION_TARGETS.with(|targets| {
+        if let Some(target) = targets.borrow_mut().last_mut() {
+            target.cursor += count;
+        }
+    });
+}
+
 pub(crate) fn hydration_in_progress() -> bool {
     HYDRATION_ROOT.with(|root| root.borrow().is_some())
 }
@@ -1049,7 +1062,9 @@ pub(crate) fn clone_template_for_hydration(html: &str) -> Result<DomNode, JsValu
         }
         let actual = target.nodes[target.cursor..end].to_vec();
         compare_hydration_children(&expected_nodes, &actual)?;
-        target.cursor = end;
+        // Note: the cursor is intentionally NOT advanced here. Each resolved
+        // element advances it individually via `resolve_path`, which prevents
+        // double-counting when the same nodes are later resolved by path.
         target.current = actual;
         Ok(expected.adopted())
     })
@@ -1539,6 +1554,7 @@ fn compare_hydration_children(expected: &[Node], actual: &[Node]) -> Result<(), 
 
 /// Resolves a child-index path during the initial static binding pass.
 pub fn resolve_path(root: &DomNode, path: &[usize]) -> Result<DomNode, JsValue> {
+    let hydrating = HYDRATION_ROOT.with(|slot| slot.borrow().is_some());
     if root.is_adopted() {
         let nodes = hydration_current_nodes();
         let Some(first) = path.first() else {
@@ -1553,21 +1569,21 @@ pub fn resolve_path(root: &DomNode, path: &[usize]) -> Result<DomNode, JsValue> 
                 dom_error(format!("missing hydrated node at static path {path:?}"))
             })?;
         }
-        return Ok(DomNode::from_node_with_mounted(
-            current,
-            Rc::clone(&root.mounted),
-        ));
+        let node = DomNode::from_node_with_mounted(current, Rc::clone(&root.mounted));
+        if hydrating {
+            advance_hydration_cursor(1);
+            return Ok(node.adopted());
+        }
+        return Ok(node);
     }
     let mut current = root.node.clone();
-    let path = if HYDRATION_ROOT.with(|slot| slot.borrow().is_some())
-        && root.node_type() != Node::DOCUMENT_FRAGMENT_NODE
-    {
+    let path = if hydrating && root.node_type() != Node::DOCUMENT_FRAGMENT_NODE {
         path.get(1..).unwrap_or_default()
     } else {
         path
     };
     for index in path {
-        current = if HYDRATION_ROOT.with(|root| root.borrow().is_some()) {
+        current = if hydrating {
             hydration_child_at(&current, *index)
         } else {
             let mut child = current.first_child();
@@ -1578,10 +1594,12 @@ pub fn resolve_path(root: &DomNode, path: &[usize]) -> Result<DomNode, JsValue> 
         }
         .ok_or_else(|| dom_error(format!("missing node at static path {path:?}")))?;
     }
-    Ok(DomNode::from_node_with_mounted(
-        current,
-        Rc::clone(&root.mounted),
-    ))
+    let node = DomNode::from_node_with_mounted(current, Rc::clone(&root.mounted));
+    if hydrating {
+        advance_hydration_cursor(1);
+        return Ok(node.adopted());
+    }
+    Ok(node)
 }
 
 fn hydration_child_at(parent: &Node, target: usize) -> Option<Node> {
