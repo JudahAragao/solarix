@@ -29,31 +29,67 @@ python3 - "$app_root/src/app.rsx" <<'PY'
 import pathlib, sys
 pathlib.Path(sys.argv[1]).write_text(r'''#[cfg(target_arch = "wasm32")]
 use solarix_dom::DomNode;
-#[cfg(not(target_arch = "wasm32"))]
-type DomNode = String;
 
 #[cfg(target_arch = "wasm32")]
-type PageOut = DomNode;
-#[cfg(not(target_arch = "wasm32"))]
-type PageOut = String;
-
-pub fn Home() -> PageOut {
-    PageOut::from_text("Home")
+pub fn Home() -> DomNode {
+    <div>Home</div>
 }
 
-pub fn About() -> PageOut {
+#[cfg(not(target_arch = "wasm32"))]
+pub fn Home() -> String {
+    <div>Home</div>
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn About() -> DomNode {
     <p>About page</p>
 }
 
-pub fn Post() -> PageOut {
-    PageOut::from_text("Post page")
+#[cfg(not(target_arch = "wasm32"))]
+pub fn About() -> String {
+    <p>About page</p>
 }
 
-pub fn NotFound() -> PageOut {
-    PageOut::from_text("Not found")
+#[cfg(target_arch = "wasm32")]
+pub fn Post() -> DomNode {
+    <div>Post page</div>
 }
 
-pub fn App() -> PageOut {
+#[cfg(not(target_arch = "wasm32"))]
+pub fn Post() -> String {
+    <div>Post page</div>
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn NotFound() -> DomNode {
+    <div>Not found</div>
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn NotFound() -> String {
+    <div>Not found</div>
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn App() -> DomNode {
+    <main>
+        <Router>
+            <Route path="/" page={Home} />
+            <Route path="/about" page={About} />
+            <Route path="/post/:id" page={Post} />
+            <Route path="/post/:id/comments/:cid" page={Post} />
+            <Route path="*" page={NotFound} />
+        </Router>
+        <nav>
+            <Link href="/">Home</Link>
+            <Link href="/about">About</Link>
+            <Link href="/post/42">Post 42</Link>
+        </nav>
+    </main>
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn App() -> String {
     <main>
         <Router>
             <Route path="/" page={Home} />
@@ -74,8 +110,8 @@ PY
 
 cd "$app_root"
 
-# --- compile check (native host + SSR) ---
-cargo build --offline 2>&1 | grep -E "^error" && { echo "router app failed to compile" >&2; exit 1; } || true
+# --- compile check (host binary only; SSR bin compiles during solarix build) ---
+cargo build --offline --bin solarix-dev 2>&1 | grep -E "^error" && { echo "router app failed to compile" >&2; exit 1; } || true
 
 # --- build (ssr mode) ---
 cargo run --offline -- build >"$work_root/build.log" 2>&1 || {
@@ -92,7 +128,7 @@ for file in index.html solarix-ssr assets/app.js assets/app_bg.wasm assets/entry
 done
 
 # --- SSR route rendering: the binary must render only the matched route ---
-"$build/solarix-ssr" >"$work_root/ssr.log" 2>&1 &
+PORT=$ssr_port "$build/solarix-ssr" >"$work_root/ssr.log" 2>&1 &
 ssr_pid=$!
 deadline=$((SECONDS + 20))
 until curl --silent --fail "http://127.0.0.1:$ssr_port/" >/dev/null 2>&1; do
