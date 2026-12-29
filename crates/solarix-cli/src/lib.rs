@@ -1381,25 +1381,25 @@ use solarix_dom::DomNode;
 #[cfg(target_arch = "wasm32")]
 #[allow(non_snake_case)]
 pub fn Home() -> DomNode {
-    <div><h1>Home</h1><p>Welcome to Solarix</p></div>
+    <div class="solarix-app"><h1>Home</h1><p>Welcome to Solarix</p></div>
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(non_snake_case)]
 pub fn Home() -> String {
-    <div><h1>Home</h1><p>Welcome to Solarix</p></div>
+    <div class="solarix-app"><h1>Home</h1><p>Welcome to Solarix</p></div>
 }
 
 #[cfg(target_arch = "wasm32")]
 #[allow(non_snake_case)]
 pub fn About() -> DomNode {
-    <div><h1>About</h1><p>Development scaffold</p></div>
+    <div class="solarix-app"><h1>About</h1><p>Development scaffold</p></div>
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(non_snake_case)]
 pub fn About() -> String {
-    <div><h1>About</h1><p>Development scaffold</p></div>
+    <div class="solarix-app"><h1>About</h1><p>Development scaffold</p></div>
 }
 
 #[cfg(target_arch = "wasm32")]
