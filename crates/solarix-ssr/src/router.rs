@@ -238,6 +238,12 @@ mod tests {
             guard: None,
         },
         Route {
+            path: "/post/:id/comments/:cid",
+            page: post,
+            scroll: false,
+            guard: None,
+        },
+        Route {
             path: "*",
             page: not_found,
             scroll: false,
@@ -298,6 +304,14 @@ mod tests {
         assert_eq!(
             render_router_for_path(ROUTES, "/unknown").into_string(),
             "Not found"
+        );
+    }
+
+    #[test]
+    fn ssr_renders_composed_path_route() {
+        assert_eq!(
+            render_router_for_path(ROUTES, "/post/7/comments/9").into_string(),
+            "Post"
         );
     }
 

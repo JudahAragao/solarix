@@ -1376,15 +1376,62 @@ mode = "ssr"
         ("src/main.rs", "fn main() -> Result<(), solarix_cli::DevError> { solarix_cli::run_from_env() }\n".to_owned()),
         ("src/lib.rs", "#[cfg(target_arch = \"wasm32\")]\nmod client;\n#[cfg(target_arch = \"wasm32\")]\npub use client::{dispose, hydrate, mount, unmount};\n#[cfg(not(target_arch = \"wasm32\"))]\npub mod server;\n".to_owned()),
         ("src/app.rsx", r##"#[cfg(target_arch = "wasm32")]
+use solarix_dom::DomNode;
+
+#[cfg(target_arch = "wasm32")]
 #[allow(non_snake_case)]
-pub fn App() -> solarix::DomNode {
-    return <div class="solarix-app"><h1>Solarix</h1><p>Development scaffold</p></div>;
+pub fn Home() -> DomNode {
+    <div><h1>Home</h1><p>Welcome to Solarix</p></div>
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(non_snake_case)]
+pub fn Home() -> String {
+    <div><h1>Home</h1><p>Welcome to Solarix</p></div>
+}
+
+#[cfg(target_arch = "wasm32")]
+#[allow(non_snake_case)]
+pub fn About() -> DomNode {
+    <div><h1>About</h1><p>Development scaffold</p></div>
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(non_snake_case)]
+pub fn About() -> String {
+    <div><h1>About</h1><p>Development scaffold</p></div>
+}
+
+#[cfg(target_arch = "wasm32")]
+#[allow(non_snake_case)]
+pub fn App() -> DomNode {
+    <main>
+        <Router>
+            <Route path="/" page={Home} />
+            <Route path="/about" page={About} />
+            <Route path="*" page={Home} />
+        </Router>
+        <nav>
+            <Link href="/">Home</Link>
+            <Link href="/about">About</Link>
+        </nav>
+    </main>
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(non_snake_case)]
 pub fn App() -> String {
-    return <div class="solarix-app"><h1>Solarix</h1><p>Development scaffold</p></div>;
+    <main>
+        <Router>
+            <Route path="/" page={Home} />
+            <Route path="/about" page={About} />
+            <Route path="*" page={Home} />
+        </Router>
+        <nav>
+            <Link href="/">Home</Link>
+            <Link href="/about">About</Link>
+        </nav>
+    </main>
 }
 "##
         .to_owned()),
