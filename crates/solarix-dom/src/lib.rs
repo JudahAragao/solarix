@@ -944,19 +944,6 @@ fn hydration_target_active() -> bool {
     HYDRATION_TARGETS.with(|targets| !targets.borrow().is_empty())
 }
 
-/// Advances the topmost hydration target cursor by `count` nodes.
-///
-/// Called by `resolve_path` during hydration so that every statically resolved
-/// element is accounted for when `with_hydration_target` validates that all
-/// existing nodes between range anchors were adopted.
-fn advance_hydration_cursor(count: usize) {
-    HYDRATION_TARGETS.with(|targets| {
-        if let Some(target) = targets.borrow_mut().last_mut() {
-            target.cursor += count;
-        }
-    });
-}
-
 pub(crate) fn hydration_in_progress() -> bool {
     HYDRATION_ROOT.with(|root| root.borrow().is_some())
 }
@@ -1062,9 +1049,7 @@ pub(crate) fn clone_template_for_hydration(html: &str) -> Result<DomNode, JsValu
         }
         let actual = target.nodes[target.cursor..end].to_vec();
         compare_hydration_children(&expected_nodes, &actual)?;
-        // Note: the cursor is intentionally NOT advanced here. Each resolved
-        // element advances it individually via `resolve_path`, which prevents
-        // double-counting when the same nodes are later resolved by path.
+        target.cursor = end;
         target.current = actual;
         Ok(expected.adopted())
     })
@@ -1571,7 +1556,6 @@ pub fn resolve_path(root: &DomNode, path: &[usize]) -> Result<DomNode, JsValue> 
         }
         let node = DomNode::from_node_with_mounted(current, Rc::clone(&root.mounted));
         if hydrating {
-            advance_hydration_cursor(1);
             return Ok(node.adopted());
         }
         return Ok(node);
@@ -1596,7 +1580,6 @@ pub fn resolve_path(root: &DomNode, path: &[usize]) -> Result<DomNode, JsValue> 
     }
     let node = DomNode::from_node_with_mounted(current, Rc::clone(&root.mounted));
     if hydrating {
-        advance_hydration_cursor(1);
         return Ok(node.adopted());
     }
     Ok(node)

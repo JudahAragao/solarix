@@ -29,8 +29,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-pack
-      - name: Install Chromium browser
-        run: sudo apt-get update && sudo apt-get install --yes chromium-browser
+      - name: Install Chromium browser and driver
+        run: sudo apt-get update && sudo apt-get install --yes chromium-browser chromium-driver
       - name: Browser runtime tests
         run: wasm-pack test --headless --chrome crates/solarix-dom
       - name: Browser reactivity scheduler tests
