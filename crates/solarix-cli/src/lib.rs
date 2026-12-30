@@ -2200,6 +2200,16 @@ pub fn run_ssr_server(render: fn(&str) -> String) -> Result<(), DevError> {
     std::panic::set_hook(Box::new(|info| {
         eprintln!("solarix ssr: panic: {info}");
     }));
+    if dev_mode {
+        // Signals bypass atexit, so this line separates a silent clean exit
+        // from an external kill when the child disappears without a trace.
+        extern "C" fn trace_exit() {
+            eprintln!("solarix ssr: exiting without shutdown request");
+        }
+        unsafe {
+            libc::atexit(trace_exit);
+        }
+    }
     let build_root = production_shell_root();
     let shell_template =
         match std::env::var_os("SOLARIX_SSR_SHELL") {
@@ -2224,9 +2234,13 @@ pub fn run_ssr_server(render: fn(&str) -> String) -> Result<(), DevError> {
         println!("solarix SSR listening on http://{bind}:{port}");
     }
     for stream in listener.incoming() {
-        let Ok(mut stream) = stream else { continue };
+        let Ok(mut stream) = stream else {
+            eprintln!("solarix ssr: generation {generation} accept error on port {port}");
+            continue;
+        };
         let mut buffer = [0u8; 8192];
         let Ok(size) = stream.read(&mut buffer) else {
+            eprintln!("solarix ssr: generation {generation} connection read error on port {port}");
             continue;
         };
         let request = String::from_utf8_lossy(&buffer[..size]);
@@ -3558,8 +3572,14 @@ fn serve_generation_document(path: &str, state: &SupervisorState) -> Vec<u8> {
             Some(port) => match request_ssr(port, path) {
                 Ok(bytes) => ("200 OK", "text/html; charset=utf-8", bytes.into_bytes()),
                 Err(error) => {
+                    // Distinguish a dead child from a dropped connection: the
+                    // health probe decides whether the failure is fatal or the
+                    // single connection died while the child still serves.
+                    let health = request_ssr(port, "/__solarix/health")
+                        .map(|body| format!("child answered health: {}", body.len()))
+                        .unwrap_or_else(|probe| format!("child unreachable: {probe}"));
                     eprintln!(
-                        "solarix: SSR request for generation {} on port {port} failed: {error}",
+                        "solarix: SSR request for generation {} on port {port} failed: {error}; {health}",
                         generation.id
                     );
                     (
