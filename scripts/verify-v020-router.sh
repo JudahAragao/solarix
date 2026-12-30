@@ -226,7 +226,7 @@ if [[ -n "$driver" ]]; then
         sleep 0.25
     done
 
-    python3 - "$static_port" "$driver_port" <<'PY'
+    if ! python3 - "$static_port" "$driver_port" <<'PY'
 import json, sys, time, urllib.request
 
 static_port = int(sys.argv[1])
@@ -239,6 +239,18 @@ def request(method, path, body=None):
         headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=15) as response:
         return json.loads(response.read())
+
+# The SSR server above becomes reachable within a second, so chromedriver
+# may still be binding its port; wait for it before creating the session.
+deadline = time.time() + 30
+while time.time() < deadline:
+    try:
+        request("GET", "/status")
+        break
+    except Exception:
+        time.sleep(.25)
+else:
+    raise SystemExit("chromedriver did not become ready")
 
 # Create session.
 session = request("POST", "/session", {"capabilities": {"alwaysMatch": {
@@ -285,6 +297,12 @@ try:
 finally:
     request("DELETE", f"/session/{session_id}")
 PY
+then
+    echo "browser session failed" >&2
+    cat "$work_root/driver.log" >&2 || true
+    cat "$work_root/static.log" >&2 || true
+    exit 1
+fi
 
     kill "$driver_pid" 2>/dev/null || true
     wait "$driver_pid" 2>/dev/null || true
