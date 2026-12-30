@@ -176,7 +176,7 @@ if grep -q 'Welcome to Solarix' "$work_root/unknown.html"; then
 fi
 
 # Health endpoint via HTTP server.
-"$build/solarix-ssr" >"$work_root/ssr.log" 2>&1 &
+PORT=$ssr_port "$build/solarix-ssr" >"$work_root/ssr.log" 2>&1 &
 ssr_pid=$!
 deadline=$((SECONDS + 20))
 until curl --silent --fail "http://127.0.0.1:$ssr_port/__solarix/health" >/dev/null 2>&1; do
