@@ -2249,10 +2249,11 @@ fn get_styles_in_head(head: &Element) -> Vec<Element> {
     let mut child = head.first_child();
     while let Some(node) = child {
         child = node.next_sibling();
-        if let Ok(elem) = node.dyn_into::<Element>() {
-            if elem.tag_name().to_ascii_lowercase() == "style" {
-                styles.push(elem);
-            }
+        let Ok(elem) = node.dyn_into::<Element>() else {
+            continue;
+        };
+        if elem.tag_name().eq_ignore_ascii_case("style") {
+            styles.push(elem);
         }
     }
     styles
@@ -2262,10 +2263,10 @@ fn clear_head_styles() {
     let head = get_head();
     let styles = get_styles_in_head(&head);
     for style in styles {
-        if let Some(key) = style.get_attribute("data-solarix-css") {
-            if !key.is_empty() {
-                let _ = head.remove_child(&style);
-            }
+        if let Some(key) = style.get_attribute("data-solarix-css")
+            && !key.is_empty()
+        {
+            let _ = head.remove_child(&style);
         }
     }
 }

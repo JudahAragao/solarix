@@ -2898,14 +2898,14 @@ pub fn inject_styles(styles: &[(&str, &str)]) -> Result<(), JsValue> {
     let mut child = head.first_child();
     while let Some(node) = child {
         child = node.next_sibling();
-        if let Ok(elem) = node.dyn_into::<Element>() {
-            if elem.tag_name().to_ascii_lowercase() == "style" {
-                if let Some(key) = elem.get_attribute("data-solarix-css") {
-                    if !provided_keys.contains(key.as_str()) {
-                        to_remove.push(elem);
-                    }
-                }
-            }
+        let Ok(elem) = node.dyn_into::<Element>() else {
+            continue;
+        };
+        if elem.tag_name().eq_ignore_ascii_case("style")
+            && let Some(key) = elem.get_attribute("data-solarix-css")
+            && !provided_keys.contains(key.as_str())
+        {
+            to_remove.push(elem);
         }
     }
     for elem in to_remove {
@@ -2919,12 +2919,13 @@ fn find_style_by_key(head: &Element, key: &str) -> Result<Option<Element>, JsVal
     let mut child = head.first_child();
     while let Some(node) = child {
         child = node.next_sibling();
-        if let Ok(elem) = node.dyn_into::<Element>() {
-            if elem.tag_name().to_ascii_lowercase() == "style" {
-                if elem.get_attribute("data-solarix-css") == Some(key.to_owned()) {
-                    return Ok(Some(elem));
-                }
-            }
+        let Ok(elem) = node.dyn_into::<Element>() else {
+            continue;
+        };
+        if elem.tag_name().eq_ignore_ascii_case("style")
+            && elem.get_attribute("data-solarix-css") == Some(key.to_owned())
+        {
+            return Ok(Some(elem));
         }
     }
     Ok(None)
