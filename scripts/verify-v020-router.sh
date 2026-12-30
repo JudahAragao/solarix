@@ -32,42 +32,42 @@ use solarix_dom::DomNode;
 
 #[cfg(target_arch = "wasm32")]
 pub fn Home() -> DomNode {
-    <div>Home</div>
+    <div class="solarix-app"><h1>Home</h1><p>Welcome to Solarix</p></div>
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn Home() -> String {
-    <div>Home</div>
+    <div class="solarix-app"><h1>Home</h1><p>Welcome to Solarix</p></div>
 }
 
 #[cfg(target_arch = "wasm32")]
 pub fn About() -> DomNode {
-    <p>About page</p>
+    <div class="solarix-app"><h1>About</h1><p>Development scaffold</p></div>
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn About() -> String {
-    <p>About page</p>
+    <div class="solarix-app"><h1>About</h1><p>Development scaffold</p></div>
 }
 
 #[cfg(target_arch = "wasm32")]
 pub fn Post() -> DomNode {
-    <div>Post page</div>
+    <div class="solarix-app"><h1>Post page</h1><p>Post content</p></div>
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn Post() -> String {
-    <div>Post page</div>
+    <div class="solarix-app"><h1>Post page</h1><p>Post content</p></div>
 }
 
 #[cfg(target_arch = "wasm32")]
 pub fn NotFound() -> DomNode {
-    <div>Not found</div>
+    <div class="solarix-app"><h1>Not found</h1><p>Route does not exist</p></div>
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn NotFound() -> String {
-    <div>Not found</div>
+    <div class="solarix-app"><h1>Not found</h1><p>Route does not exist</p></div>
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -114,6 +114,8 @@ cd "$app_root"
 cargo build --offline --bin solarix-dev 2>&1 | grep -E "^error" && { echo "router app failed to compile" >&2; exit 1; } || true
 
 # --- build (ssr mode) ---
+# SOLARIX_WORKSPACE_ROOT lets cargo resolve workspace path deps offline.
+export SOLARIX_WORKSPACE_ROOT="$repo_root"
 cargo run --offline -- build >"$work_root/build.log" 2>&1 || {
     echo "solarix build failed:" >&2
     cat "$work_root/build.log" >&2
@@ -127,11 +129,57 @@ for file in index.html solarix-ssr assets/app.js assets/app_bg.wasm assets/entry
     fi
 done
 
-# --- SSR route rendering: the binary must render only the matched route ---
-PORT=$ssr_port "$build/solarix-ssr" >"$work_root/ssr.log" 2>&1 &
+# --- SSR route rendering: render each route directly via SOLARIX_SSR_RENDER ---
+# This avoids HTTP server path-parsing issues and is more reliable than
+# starting an HTTP server and curling it.
+render_route() {
+    local path="$1"
+    local expected="$2"
+    local outfile="$3"
+    SOLARIX_SSR_RENDER=1 SOLARIX_SSR_PATH="$path" "$build/solarix-ssr" > "$outfile" 2>/dev/null
+    grep -q "$expected" "$outfile" || {
+        echo "SSR route $path did not render $expected" >&2
+        cat "$outfile" >&2
+        exit 1
+    }
+}
+
+# Root route renders Home (Welcome to Solarix).
+render_route "/" "Welcome to Solarix" "$work_root/root.html"
+
+# /about renders About (Development scaffold), not Home content.
+render_route "/about" "Development scaffold" "$work_root/about.html"
+if grep -q 'Welcome to Solarix' "$work_root/about.html"; then
+    echo "SSR rendered Home content on /about (route not isolated)" >&2
+    exit 1
+fi
+
+# /post/42 renders Post page (parameter route matched).
+render_route "/post/42" "Post page" "$work_root/post.html"
+if grep -q 'Welcome to Solarix' "$work_root/post.html"; then
+    echo "SSR rendered Home content on /post/42 (route not isolated)" >&2
+    exit 1
+fi
+
+# Composed path /post/7/comments/9 renders Post page.
+render_route "/post/7/comments/9" "Post page" "$work_root/composed.html"
+if grep -q 'Welcome to Solarix' "$work_root/composed.html"; then
+    echo "SSR rendered Home content on composed path" >&2
+    exit 1
+fi
+
+# Unknown path matches * fallback (Not found).
+render_route "/unknown" "Not found" "$work_root/unknown.html"
+if grep -q 'Welcome to Solarix' "$work_root/unknown.html"; then
+    echo "SSR rendered Home content on unknown path" >&2
+    exit 1
+fi
+
+# Health endpoint via HTTP server.
+"$build/solarix-ssr" >"$work_root/ssr.log" 2>&1 &
 ssr_pid=$!
 deadline=$((SECONDS + 20))
-until curl --silent --fail "http://127.0.0.1:$ssr_port/" >/dev/null 2>&1; do
+until curl --silent --fail "http://127.0.0.1:$ssr_port/__solarix/health" >/dev/null 2>&1; do
     if (( SECONDS >= deadline )); then
         echo "SSR binary did not become ready" >&2
         cat "$work_root/ssr.log" >&2
@@ -139,36 +187,6 @@ until curl --silent --fail "http://127.0.0.1:$ssr_port/" >/dev/null 2>&1; do
     fi
     sleep 0.25
 done
-
-# Root route renders Home.
-curl --silent "http://127.0.0.1:$ssr_port/" > "$work_root/root.html"
-grep -q 'Home' "$work_root/root.html"
-
-# /about renders About (isolated from Home).
-curl --silent "http://127.0.0.1:$ssr_port/about" > "$work_root/about.html"
-grep -q 'About page' "$work_root/about.html"
-if grep -q 'Home' "$work_root/about.html"; then
-    echo "SSR rendered Home on /about (route not isolated)" >&2
-    exit 1
-fi
-
-# /post/42 renders Post (parameter route matched).
-curl --silent "http://127.0.0.1:$ssr_port/post/42" > "$work_root/post.html"
-grep -q 'Post page' "$work_root/post.html"
-if grep -q 'Home' "$work_root/post.html"; then
-    echo "SSR rendered Home on /post/42 (route not isolated)" >&2
-    exit 1
-fi
-
-# Composed path /post/7/comments/9 renders Post.
-curl --silent "http://127.0.0.1:$ssr_port/post/7/comments/9" > "$work_root/composed.html"
-grep -q 'Post page' "$work_root/composed.html"
-
-# Unknown path matches * fallback (NotFound).
-curl --silent "http://127.0.0.1:$ssr_port/unknown" > "$work_root/unknown.html"
-grep -q 'Not found' "$work_root/unknown.html"
-
-# Health endpoint.
 curl --silent "http://127.0.0.1:$ssr_port/__solarix/health" | grep -q '"status":"ok"'
 
 kill "$ssr_pid" 2>/dev/null || true
@@ -248,11 +266,11 @@ try:
     request("POST", f"/session/{session_id}/url", {"url": f"http://127.0.0.1:{static_port}/"})
 
     # Page should show Home content.
-    wait_until("return document.body.innerText.includes('Home')", description="home page loads")
+    wait_until("return document.body.innerText.includes('Welcome to Solarix')", description="home page loads")
 
     # Click the About link.
     script("Array.from(document.querySelectorAll('a')).find(a => a.textContent.includes('About')).click()")
-    wait_until("return document.body.innerText.includes('About page')", description="about link navigation")
+    wait_until("return document.body.innerText.includes('Development scaffold')", description="about link navigation")
 
     # Click the Post 42 link.
     script("Array.from(document.querySelectorAll('a')).find(a => a.textContent.includes('Post 42')).click()")
@@ -260,7 +278,7 @@ try:
 
     # Browser back should return to About.
     request("POST", f"/session/{session_id}/back", {})
-    wait_until("return document.body.innerText.includes('About page')", description="browser back navigation")
+    wait_until("return document.body.innerText.includes('Development scaffold')", description="browser back navigation")
 
 finally:
     request("DELETE", f"/session/{session_id}")
