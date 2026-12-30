@@ -257,13 +257,19 @@ pub fn compile_artifact_at(
     let mut styles = Vec::new();
     for dir in &scan.css_directives {
         // Check path escape early
-        if dir.literal.starts_with("..") || dir.literal.starts_with('/') || dir.literal.contains("\\") {
+        if dir.literal.starts_with("..")
+            || dir.literal.starts_with('/')
+            || dir.literal.contains("\\")
+        {
             return Err(vec![Diagnostic::at(
                 file,
                 source,
                 dir.span,
                 "E-CSS-PATH",
-                format!("css! path must be relative and within project: {}", dir.literal),
+                format!(
+                    "css! path must be relative and within project: {}",
+                    dir.literal
+                ),
             )]);
         }
         let css_path = base.unwrap().join(&dir.literal);
@@ -285,7 +291,8 @@ pub fn compile_artifact_at(
     }
 
     // Rewrite css! directives in the source before compiling
-    let rewritten_source = directives::rewrite_css_directives_with_scan(source, file, base, &styles, &scan)?;
+    let rewritten_source =
+        directives::rewrite_css_directives_with_scan(source, file, base, &styles, &scan)?;
 
     // Compile the rewritten source
     let (code, hints) = compile_with_hints(&rewritten_source, file, target)?;

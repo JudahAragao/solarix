@@ -4,7 +4,7 @@
 //! top-level `css!("...");` directives and `mod name;` declarations
 //! outside of strings, comments, char literals, and macro bodies.
 
-use crate::lex::{literal_end, line_comment_end, block_comment_end};
+use crate::lex::{block_comment_end, line_comment_end, literal_end};
 use crate::{Diagnostic, Span, StyleEntry};
 use std::path::Path;
 
@@ -34,11 +34,7 @@ pub struct TopLevelScanResult {
 /// Scans `source` for top-level `css!("path")` directives and `mod name;`
 /// declarations. Does not descend into function bodies, only tracks brace
 /// depth at top level.
-pub(crate) fn scan_top_level(
-    source: &str,
-    file: &str,
-    base: Option<&Path>,
-) -> TopLevelScanResult {
+pub(crate) fn scan_top_level(source: &str, file: &str, base: Option<&Path>) -> TopLevelScanResult {
     let mut result = TopLevelScanResult::default();
     let bytes = source.as_bytes();
     let len = bytes.len();
@@ -238,7 +234,12 @@ fn parse_css_directive(
     let literal_end_offset = literal_end(source, i)?;
     let literal = &source[literal_start..literal_end_offset];
     // literal includes the quotes; extract inner
-    if literal.len() < 2 || !matches!((literal.as_bytes()[0], literal.as_bytes()[literal.len() - 1]), (b'"', b'"')) {
+    if literal.len() < 2
+        || !matches!(
+            (literal.as_bytes()[0], literal.as_bytes()[literal.len() - 1]),
+            (b'"', b'"')
+        )
+    {
         return None;
     }
     let inner = literal[1..literal.len() - 1].to_owned();
@@ -278,11 +279,7 @@ fn parse_css_directive(
 /// Parses a `mod name;` or `pub mod name;` declaration at top level.
 /// Does NOT record inline modules (`mod name { ... }`) or attributed modules
 /// (`#[path = "..."] mod name;`).
-fn parse_module_decl(
-    source: &str,
-    _file: &str,
-    start: usize,
-) -> Option<ModuleDecl> {
+fn parse_module_decl(source: &str, _file: &str, start: usize) -> Option<ModuleDecl> {
     let mut i = start;
 
     // Skip `mod` keyword (we know it's there)
@@ -468,13 +465,19 @@ pub(crate) fn rewrite_css_directives(
         }
 
         // Check path escape
-        if dir.literal.starts_with("..") || dir.literal.starts_with('/') || dir.literal.contains("\\") {
+        if dir.literal.starts_with("..")
+            || dir.literal.starts_with('/')
+            || dir.literal.contains("\\")
+        {
             diagnostics.push(Diagnostic::at(
                 file,
                 source,
                 dir.span,
                 "E-CSS-PATH",
-                format!("css! path must be relative and within project: {}", dir.literal),
+                format!(
+                    "css! path must be relative and within project: {}",
+                    dir.literal
+                ),
             ));
         }
     }
@@ -486,7 +489,13 @@ pub(crate) fn rewrite_css_directives(
     // Build the replacement constant
     let entries: Vec<String> = styles
         .iter()
-        .map(|entry| format!("    (\"{}\", {}),", entry.key, escape_rust_string(&entry.content)))
+        .map(|entry| {
+            format!(
+                "    (\"{}\", {}),",
+                entry.key,
+                escape_rust_string(&entry.content)
+            )
+        })
         .collect();
 
     let const_code = if entries.is_empty() {
@@ -533,7 +542,13 @@ pub(crate) fn rewrite_css_directives_with_scan(
     // Build the replacement constant
     let entries: Vec<String> = styles
         .iter()
-        .map(|entry| format!("    (\"{}\", {}),", entry.key, escape_rust_string(&entry.content)))
+        .map(|entry| {
+            format!(
+                "    (\"{}\", {}),",
+                entry.key,
+                escape_rust_string(&entry.content)
+            )
+        })
         .collect();
 
     let const_code = if entries.is_empty() {
@@ -643,11 +658,28 @@ pub mod ui;
 css!("b.css");
 "#;
         let styles = vec![
-            StyleEntry { key: "src/a.css".to_owned(), content: ".a{}".to_owned(), line: 1, column: 1 },
-            StyleEntry { key: "src/b.css".to_owned(), content: ".b{}".to_owned(), line: 2, column: 1 },
+            StyleEntry {
+                key: "src/a.css".to_owned(),
+                content: ".a{}".to_owned(),
+                line: 1,
+                column: 1,
+            },
+            StyleEntry {
+                key: "src/b.css".to_owned(),
+                content: ".b{}".to_owned(),
+                line: 2,
+                column: 1,
+            },
         ];
         let scan = scan_top_level(source, "src/app.rsx", Some(PathBuf::from(".").as_path()));
-        let out = rewrite_css_directives_with_scan(source, "src/app.rsx", Some(PathBuf::from(".").as_path()), &styles, &scan).unwrap();
+        let out = rewrite_css_directives_with_scan(
+            source,
+            "src/app.rsx",
+            Some(PathBuf::from(".").as_path()),
+            &styles,
+            &scan,
+        )
+        .unwrap();
         assert!(out.contains("pub static __SOLARIX_CSS"));
         assert!(out.contains(r#"("src/a.css", ".a{}")"#));
         assert!(out.contains(r#"("src/b.css", ".b{}")"#));
@@ -661,7 +693,8 @@ css!("b.css");
         let source = r#"css!("a.css");
 "#;
         let scan = scan_top_level(source, "src/app.rsx", None);
-        let out = rewrite_css_directives_with_scan(source, "src/app.rsx", None, &[], &scan).unwrap();
+        let out =
+            rewrite_css_directives_with_scan(source, "src/app.rsx", None, &[], &scan).unwrap();
         assert!(!out.contains("css!"));
         assert!(!out.contains("pub static __SOLARIX_CSS"));
     }
@@ -672,7 +705,14 @@ css!("b.css");
         let source = r#"css!("../bad.css");
 "#;
         let scan = scan_top_level(source, "src/app.rsx", Some(PathBuf::from(".").as_path()));
-        let out = rewrite_css_directives_with_scan(source, "src/app.rsx", Some(PathBuf::from(".").as_path()), &[], &scan).unwrap();
+        let out = rewrite_css_directives_with_scan(
+            source,
+            "src/app.rsx",
+            Some(PathBuf::from(".").as_path()),
+            &[],
+            &scan,
+        )
+        .unwrap();
         assert!(!out.contains("css!"));
     }
 }

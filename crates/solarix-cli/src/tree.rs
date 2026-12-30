@@ -8,21 +8,21 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use solarix_compiler::{compile_artifact_at, CompileArtifact, Target};
+use solarix_compiler::{CompileArtifact, Target, compile_artifact_at};
 
 use crate::{Config, DevError, compiler_diagnostics};
 
 #[derive(Debug, Clone)]
 pub struct CompiledUnit {
-    pub relative: String,          // "src/menu.rsx", forward slashes
+    pub relative: String, // "src/menu.rsx", forward slashes
     pub client: CompileArtifact,
     pub ssr: CompileArtifact,
 }
 
 #[derive(Debug, Clone)]
 pub struct CompiledTree {
-    pub units: Vec<CompiledUnit>,          // entry primeiro, depois descoberta
-    pub styles: Vec<(String, String)>,     // (key, content) dedup por key, ordem de descoberta
+    pub units: Vec<CompiledUnit>,      // entry primeiro, depois descoberta
+    pub styles: Vec<(String, String)>, // (key, content) dedup por key, ordem de descoberta
 }
 
 /// Compiles the entire module tree reachable from `config.source`.
@@ -111,10 +111,12 @@ pub fn compile_tree(
         // Other files mirror their relative path with .rs extension, stripped of source root prefix.
         let source_root = config.source.parent().unwrap_or_else(|| Path::new(""));
         let source_root_str = source_root.to_string_lossy();
-        let rel_from_source_root = relative_path.strip_prefix(&*source_root_str).unwrap_or(&relative_path);
+        let rel_from_source_root = relative_path
+            .strip_prefix(&*source_root_str)
+            .unwrap_or(&relative_path);
         // Strip leading separators
         let rel_from_source_root = rel_from_source_root.trim_start_matches(['/', '\\']);
-        
+
         let gen_relative = if relative_path == entry_relative {
             // Entry point -> mod.rs at root
             "mod.rs".to_owned()
@@ -127,10 +129,10 @@ pub fn compile_tree(
             let stem = rel_from_source_root.trim_end_matches(".rsx");
             format!("{}.rs", stem)
         };
-        
+
         let client_gen_path = client_gen_dir.join(&gen_relative);
         let ssr_gen_path = ssr_gen_dir.join(&gen_relative);
-        
+
         // Ensure parent directories exist
         if let Some(parent) = client_gen_path.parent() {
             fs::create_dir_all(parent)?;
@@ -138,7 +140,7 @@ pub fn compile_tree(
         if let Some(parent) = ssr_gen_path.parent() {
             fs::create_dir_all(parent)?;
         }
-        
+
         // Write generated files
         fs::write(&client_gen_path, client.code.as_bytes())?;
         fs::write(&ssr_gen_path, ssr.code.as_bytes())?;
@@ -157,13 +159,16 @@ pub fn compile_tree(
             // All other .rsx files create a subdirectory named after their stem.
             let is_entry = relative_path == entry_relative;
             let module_dir = if is_entry {
-                file_path.parent().unwrap_or_else(|| Path::new("")).to_path_buf()
+                file_path
+                    .parent()
+                    .unwrap_or_else(|| Path::new(""))
+                    .to_path_buf()
             } else {
-                let file_stem = file_path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("");
-                file_path.parent().unwrap_or_else(|| Path::new("")).join(file_stem)
+                let file_stem = file_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+                file_path
+                    .parent()
+                    .unwrap_or_else(|| Path::new(""))
+                    .join(file_stem)
             };
             let candidates = [
                 module_dir.join(format!("{}.rsx", module_name)),
@@ -180,11 +185,7 @@ pub fn compile_tree(
                         .replace('\\', "/");
                     // Parent generated dir for this module
                     let module_gen_parent = parent_gen_dir.join(module_name);
-                    queue.push_back((
-                        candidate.clone(),
-                        candidate_relative,
-                        module_gen_parent,
-                    ));
+                    queue.push_back((candidate.clone(), candidate_relative, module_gen_parent));
                     found = true;
                     break;
                 }
@@ -218,13 +219,7 @@ pub fn compile_tree(
     let styles_rs_path = root.join("src/generated/styles.rs");
     let styles_entries: Vec<String> = styles
         .iter()
-        .map(|(key, content)| {
-            format!(
-                "    ({:?}, {:?}),",
-                key,
-                escape_rust_string(content)
-            )
-        })
+        .map(|(key, content)| format!("    ({:?}, {:?}),", key, escape_rust_string(content)))
         .collect();
     let styles_rs_content = format!(
         "#[allow(dead_code)]\npub static SOLARIX_STYLES: &[(&str, &str)] = &[\n{}\n];\n",

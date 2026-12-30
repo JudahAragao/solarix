@@ -1,258 +1,254 @@
-# Design — Múltiplos arquivos `.rsx` + importação de CSS (adendo v0.2.0)
+# Design — Multi-file `.rsx` + CSS import (v0.2.0 addendum)
 
-Data: 2026-12-30
-Status: aprovado pelo proprietário (Proposta 1-A e Proposta 2-A), aguardando
-builder check e plano de implementação.
+Date: 2026-12-30
+Status: approved by owner (Proposal 1-A and 2-A), awaiting
+builder check and implementation plan.
 
-## 1. Intenção e porquê
+## 1. Intent and rationale
 
-O contrato v0.2.0 hoje compila **um único** `.rsx` (`app.source`) e não tem
-nenhum mecanismo de CSS. Este adendo adiciona duas capacidades mantendo a
-versão 0.2.0 e todas as invariantes:
+The v0.2.0 contract today compiles **a single** `.rsx` (`app.source`) and has
+no CSS mechanism. This addendum adds two capabilities while keeping the
+version 0.2.0 and all invariants:
 
-1. **Componentes em arquivos `.rsx` separados** — `src/menu.rsx` importado em
-   `src/app.rsx` com `mod menu; use menu::Menu;` (sintaxe Rust, sem sintaxe
-   nova).
-2. **Importação de CSS dentro do `.rsx`** — diretiva de topo
-   `css!("menu.css")` embute o CSS na saída gerada; o documento recebe um
-   único `<style data-solarix-css="…">` no `<head>`.
+1. **Components in separate `.rsx` files** — `src/menu.rsx` imported into
+   `src/app.rsx` with `mod menu; use menu::Menu;` (Rust syntax, no new syntax).
+2. **CSS import inside `.rsx`** — top-level directive
+   `css!("menu.css")` embeds CSS in generated output; the document receives a
+   single `<style data-solarix-css="…">` in `<head>`.
 
-Por quê: sem isso, todo o app vive em um arquivo só e não há forma contratada
-de estilizar componentes.
+Why: without this, the entire app lives in a single file and there is no
+contracted way to style components.
 
 ## 2. Goals
 
-- `mod menu;` + `use menu::Menu;` em `app.rsx` funciona em cliente (WASM) e
-SSR, em `solarix dev`, `solarix build` (ssr e static) e produção, com a mesma
-árvore de módulos nos dois alvos.
-- `css!("rel/path.css")` como item de topo em qualquer `.rsx` da árvore:
-injeção única por chave no `<head>`, adotado na hidratação, atualizado no HMR
-sem reload.
-- Determinismo: mesma fonte → mesma saída, ordem de estilos estável
-(descoberta em profundidade, ordem de origem).
-- As mudanças de contrato entram no mesmo change set (AGENTS.md §14).
+- `mod menu;` + `use menu::Menu;` in `app.rsx` works on client (WASM) and
+  SSR, in `solarix dev`, `solarix build` (ssr and static) and production,
+  with the same module tree on both targets.
+- `css!("rel/path.css")` as a top-level item in any `.rsx` of the tree:
+  single injection per key in `<head>`, adopted on hydration, updated on HMR
+  without reload.
+- Determinism: same source → same output, stable style order
+  (depth-first discovery, source order).
+- Contract changes enter the same change set (AGENTS.md §14).
 
-## 3. Non-goals (fora do escopo deste adendo)
+## 3. Non-goals (out of scope for this addendum)
 
-- CSS modules / escopo de classes / hashing de nomes.
-- `@import` de terceiros, pré-processadores (Sass/Less), rewrite de `url()`.
-- Corpo inline em `css!` (só caminho de arquivo em string literal).
-- Sintaxe JSX-like `import Menu from "./menu.rsx"`.
-- Compilar `.rsx` fora da árvore de módulos alcançável a partir do entrypoint.
-- Suporte a múltiplos arquivos no CLI single-file `solarix-c` nem no padrão
-  `build.rs` dos exemplos (continuam single-file; documentado).
-- HMR por módulo: qualquer mudança continua reconstruindo a geração inteira
-  (comportamento atual do watcher).
-- Servir `.css` como asset com hash / `<link rel="stylesheet">`.
+- CSS modules / class scoping / name hashing.
+- Third-party `@import`, preprocessors (Sass/Less), `url()` rewriting.
+- Inline body in `css!` (only file path in string literal).
+- JSX-like syntax `import Menu from "./menu.rsx"`.
+- Compile `.rsx` outside the module tree reachable from the entrypoint.
+- Multi-file support in single-file CLI `solarix-c` or in example `build.rs`
+  patterns (remain single-file; documented).
+- Per-module HMR: any change continues to rebuild the entire generation
+  (current watcher behavior).
+- Serve `.css` as hashed asset / `<link rel="stylesheet">`.
 
-## 4. Restrições
+## 4. Constraints
 
-- AGENTS.md: `rustc` autoritativo; sem sintaxe nova onde Rust resolve; saída
-  determinística; hidratação estrita valida só dentro do root; sem novas
-  dependências; escopo `src/generated/` é build-owned.
-- Hidratação: estilos precisam ficar **fora** do `<div id="root">` — o SSR
-  renderiza apenas o conteúdo interno do root, logo o CSS vai no `<head>`
-  via montador de documento, nunca como irmão do conteúdo SSR.
-- O pipeline de geração (cliente + SSR) deve continuar compilando a mesma
-  fonte duas vezes sem divergir de slot IDs.
+- AGENTS.md: `rustc` authoritative; no new syntax where Rust resolves; output
+  deterministic; strict hydration validates only inside root; no new
+  dependencies; `src/generated/` scope is build-owned.
+- Hydration: styles must stay **outside** `<div id="root">` — SSR
+  renders only the root's inner content, so CSS goes in `<head>`
+  via document assembler, never as sibling of SSR content.
+- The generation pipeline (client + SSR) must continue compiling the same
+  source twice without diverging slot IDs.
 
-## 5. Abordagens consideradas
+## 5. Approaches considered
 
-### 5.1 Layout de saída multi-arquivo
+### 5.1 Multi-file output layout
 
-- **(A) Espelho por alvo com entrada `mod.rs` — ESCOLHIDA.**
-  `src/generated/client/mod.rs` + espelho (`client/menu.rs`,
-  `client/menu/item.rs`…); `src/generated/ssr/mod.rs` + espelho idêntico;
-  `src/generated/styles.rs` compartilhado. O `mod menu;` original é preservado
-  sem reescrita; o rustc resolve tudo pelas regras nativas.
-  Spike validou: `mod` dentro de `include!` resolve relativo ao arquivo
-  incluído; submódulo de arquivo real segue a regra `foo.rs` → `foo/`.
-- **(B) Reescrever `mod name;` → `#[path = "…"]`** — rejeitada: mágica no
-  compilador, depende do span dentro de `include!`, mais um eixo de teste.
-- **(C) Saída achatada única compartilhada entre alvos** — rejeitada: colisão
-  de tipo (`DomNode` vs HTML) entre cliente e SSR.
+- **(A) Per-target mirror with `mod.rs` entry — CHOSEN.**
+  `src/generated/client/mod.rs` + mirror (`client/menu.rs`,
+  `client/menu/item.rs`…); `src/generated/ssr/mod.rs` + identical mirror;
+  `src/generated/styles.rs` shared. Original `mod menu;` preserved
+  without rewrite; rustc resolves everything by native rules.
+  Spike validated: `mod` inside `include!` resolves relative to the
+  included file; real-file submodule follows `foo.rs` → `foo/` rule.
+- **(B) Rewrite `mod name;` → `#[path = "…"]`** — rejected: compiler magic,
+  depends on span inside `include!`, more test axes.
+- **(C) Single flattened output shared between targets** — rejected: type
+  collision (`DomNode` vs HTML) between client and SSR.
 
-### 5.2 Entrega do CSS
+### 5.2 CSS delivery
 
-- **(A) CSS embutido + `<style>` no `<head>` — ESCOLHIDA.** Sem pipeline de
-  assets; funciona igual em dev, SSR, static e produção; troca ao vivo no HMR.
-- **(B) Asset + `<link>` com hash** — rejeitada: exige manifesto, MIME,
-  rota nova no servidor; benefício irrelevante no tamanho alvo.
+- **(A) Embedded CSS + `<style>` in `<head>` — CHOSEN.** No asset pipeline;
+  works same in dev, SSR, static, and production; live swap on HMR.
+- **(B) Asset + `<link>` with hash** — rejected: requires manifest, MIME,
+  new server route; irrelevant benefit at target size.
 
-### 5.3 Sintaxe do import de CSS
+### 5.3 CSS import syntax
 
-- **(A) `css!("caminho.css");` como item de topo — ESCOLHIDA.** Item Rust
-  comum; o compilador reconhece a macro em posição de topo; diagnóstico
-  próprio se aparecer em posição inválida.
-- **(B) Atributo em tag (`<style href=…>`)** — rejeitada: mistura CSS com o
-  modelo de nodes/templates e criaria um node dinâmico novo.
+- **(A) `css!("path.css");` as top-level item — CHOSEN.** Ordinary Rust
+  item; compiler recognizes macro at top level; own diagnostic if in
+  invalid position.
+- **(B) Tag attribute (`<style href=…>`)** — rejected: mixes CSS with
+  node/template model and would create a new dynamic node.
 
-## 6. Design decidido
+## 6. Decided design
 
-### 6.1 Descoberta e compilação multi-arquivo
+### 6.1 Multi-file discovery and compilation
 
-- Entrada = `[app] source` (inalterado, ex. `src/app.rsx`).
-- O compilador passa a reportar no artefato os decls de módulo de topo
-  (`mod name;` / `pub mod name;`) — o CLI resolve `name` para
-  `<dir do declarante>/name.rsx` **ou** `<dir>/name/mod.rsx` (forma
-  diretório, aceita pelo rustc). Descoberta transitiva a partir do entry;
-  só arquivos alcançáveis são compilados.
-- Se nenhuma das formas `.rsx` existir (inclusive havendo `name.rs` puro),
-  o CLI emite diagnóstico explícito `E-MOD-SOURCE` apontando o decl e o
-  arquivo esperado — nunca deixa o rustc falhar com caminho
-  `src/generated/…` confuso, e nunca copia `.rs` puro para os espelhos
-  (caminhos relativos/`include_str!` dentro dele quebrariam e o conteúdo
-  estaria sujeito a um alvo que ele pode não suportar). Workaround
-  documentado: transformar em `.rsx` ou declarar o módulo a partir de um
-  arquivo escrito à mão (`src/client.rs`).
-- Saída: `src/generated/client/mod.rs` (entrada) + espelho da árvore sob
-  `src/generated/client/`; idem `src/generated/ssr/`. O `include!` nos
-  templates do scaffold muda para `include!("generated/client/mod.rs")` e
-  `include!("../generated/ssr/mod.rs")`.
-- `use menu::Menu;` funciona por uniform paths no mesmo escopo do `mod`
-  (spike confirmado). `mod name;` sem `name.rsx` e sem `name.rs` continua
-  sendo erro do próprio rustc (mensagem aponta `src/generated/…`, aceitável;
-  documentar).
-- Watcher: passa a observar também `.css` (além de `.rsx`), com as mesmas
-  regras de ignore (generated/target/.git). Qualquer mudança continua
-  gerando uma geração nova completa.
-- `solarix-c` single-file e os `build.rs` dos exemplos: inalterados.
+- Entry = `[app] source` (unchanged, e.g., `src/app.rsx`).
+- Compiler reports top-level module decls (`mod name;` / `pub mod name;`)
+  in artifact — CLI resolves `name` to `<declarer dir>/name.rsx` **or**
+  `<dir>/name/mod.rsx` (directory form, accepted by rustc). Transitive
+  discovery from entry; only reachable files are compiled.
+- If neither `.rsx` form exists (including when pure `name.rs` exists),
+  CLI emits explicit diagnostic `E-MOD-SOURCE` pointing to the decl and
+  expected file — never lets rustc fail with confusing
+  `src/generated/…` path, and never copies pure `.rs` to mirrors
+  (relative paths/`include_str!` inside would break and content would
+  be subject to a target it may not support). Workaround
+  documented: convert to `.rsx` or declare module from a hand-written
+  file (`src/client.rs`).
+- Output: `src/generated/client/mod.rs` (entry) + mirror of tree under
+  `src/generated/client/`; same for `src/generated/ssr/`. Scaffold
+  templates change `include!` to `include!("generated/client/mod.rs")`
+  and `include!("../generated/ssr/mod.rs")`.
+- `use menu::Menu;` works via uniform paths in same scope as `mod`
+  (spike confirmed). `mod name;` without `name.rsx` and without
+  `name.rs` remains rustc's own error (message points to
+  `src/generated/…`, acceptable; documented).
+- Watcher: now also observes `.css` (besides `.rsx`), same ignore rules
+  (generated/target/.git). Any change continues to produce a complete
+  new generation.
+- `solarix-c` single-file and example `build.rs`: unchanged.
 
-### 6.2 Diretiva `css!`
+### 6.2 `css!` directive
 
-- Sintaxe: `css!("caminho/relativo.css");` no topo do `.rsx`, caminho
-  relativo ao diretório do próprio `.rsx`.
-- O compilador reconhece `css!` fora de strings/comentários/chars:
-  - em posição de topo → lê o arquivo no tempo de compilação;
-  - em posição aninhada → diagnóstico acionável (`css!` só é suportado como
-    item de topo);
-  - literal que não é string simples, arquivo inacessível → diagnóstico com
-    arquivo/linha/coluna/span e código `E-CSS-*`.
-- O artefato carrega `styles: Vec<(key, content)>` na ordem de descoberta
-  (arquivos em profundidade, `css!` em ordem de origem), deduplicados por
-  chave. **Chave = caminho do CSS relativo à raiz do projeto com `/`**
-  (ex.: `src/menu.css`) — assim dois `.rsx` que importam o mesmo arquivo
-  geram uma entrada só.
-- O compilador ganha acesso a sistema de arquivos **só** para `css!`
-  (leitura relativa ao diretório do `.rsx` declarante — assinatura ganha
-  base path implícita pelo próprio caminho fonte que já recebe). O artefato
-  carrega, para cada entrada, o caminho resolvido **e o span** do literal.
-- O caminho resolvido deve permanecer dentro da raiz do projeto; fora →
-  diagnóstico `E-CSS-PATH` emitido **pelo compilador** (ele normaliza a
-  partir do parâmetro `file`, que é sempre relativo à raiz — o CLI garante
-  isso ao passar os caminhos), com span do literal. O artefato carrega a
-  chave já normalizada.
-- `solarix-c` (single-file) aceita `css!`: o código gerado embute a própria
-  lista como `pub static __SOLARIX_CSS: &[(&str, &str)]` (com
-  `#[allow(dead_code)]` quando não consumida) — conteúdo disponível, sem
-  pipeline de injeção. No pipeline completo, cada arquivo gerado mantém
-  esse const e o agregador é o `styles.rs` escrito pelo CLI a partir dos
-  artefatos (não por parsing da saída).
-- O CLI grava `src/generated/styles.rs`:
+- Syntax: `css!("relative/path.css");` at top of `.rsx`, path relative
+  to the `.rsx` file's directory.
+- Compiler recognizes `css!` outside strings/comments/chars:
+  - at top level → reads file at compile time;
+  - nested position → actionable diagnostic (`css!` only supported as
+    top-level item);
+  - non-string literal, inaccessible file → diagnostic with
+    file/line/column/span and `E-CSS-*` code.
+- Artifact carries `styles: Vec<(key, content)>` in discovery order
+  (depth-first files, `css!` in source order), deduped by key.
+  **Key = CSS path relative to project root with `/`**
+  (e.g., `src/menu.css`) — so two `.rsx` importing the same file
+  produce a single entry.
+- Compiler gains FS access **only** for `css!`
+  (read relative to declarer `.rsx` dir — signature gets implicit
+  base path from source file path it already receives). Artifact
+  carries resolved path **and literal span** per entry.
+- Resolved path must stay within project root; outside →
+  diagnostic `E-CSS-PATH` emitted **by compiler** (it normalizes
+  from `file` parameter, which is always root-relative — CLI ensures
+  this when passing paths), with literal span. Artifact carries
+  normalized key.
+- `solarix-c` (single-file) accepts `css!`: generated code embeds own
+  list as `pub static __SOLARIX_CSS: &[(&str, &str)]` (with
+  `#[allow(dead_code)]` when unused) — content available, no
+  injection pipeline. In full pipeline, each generated file keeps
+  this const and aggregator is `styles.rs` written by CLI from
+  artifacts (not by parsing output).
+- CLI writes `src/generated/styles.rs`:
 
-  ```rust
-  pub static SOLARIX_STYLES: &[(&str, &str)] = &[("src/menu.css", "…")];
-  ```
+```rust
+pub static SOLARIX_STYLES: &[(&str, &str)] = &[("src/menu.css", "…")];
+```
 
-### 6.3 Injeção no documento
+### 6.3 Document injection
 
-- **Cliente**: `src/client.rs` ganha `include!("generated/styles.rs");` e
-  chama `solarix::dom::inject_styles(SOLARIX_STYLES)` no início de `mount()`
-  e `hydrate()`. Comportamento de `inject_styles` por chave:
-  1. existe `<style data-solarix-css="key">` com conteúdo igual → adota (não
-     faz nada);
-  2. existe com conteúdo diferente → atualiza o texto (é o caso do HMR);
-  3. não existe → cria no `<head>`, na ordem da lista.
-  Dedup por chave garantida na agregação. Ao final, remove do `document`
-  quaisquer `<style data-solarix-css>` cuja chave não esteja mais na lista
-  (css removido entre gerações).
-- **SSR/dev/produção**: os montadores de documento existentes em
-  `solarix-cli` (caminhos que hoje resolvem/injetam o shell — dev server,
-  `run_ssr_server`, `render_production_shell`, prerender) passam a injetar
-  as tags de estilo antes de `</head>`, mesma ordem e chave. O conteúdo é
-  escapado para contexto de `<style>`: toda ocorrência de `</` vira `<\/`
-  (em CSS válido `<` só aparece dentro de strings, onde `\/` é escape
-  válido de `/`), espelhando a regra de payloads em `<script>`.
-- **Hidratação**: estilos ficam no `<head>`, fora do root validado — nenhuma
-  mudança na validação estrita. O cliente adota pelo atributo.
-- **HMR**: troca de `.css` → geração nova → root HMR (dispose + mount) →
-  `inject_styles` atualiza só o conteúdo alterado, sem reload de página.
-- **`solarix build`**: `render_production_shell` injeta no shell; no modo
-  static o prerender continua sendo só o corpo do documento.
+- **Client**: `src/client.rs` gains `include!("generated/styles.rs");` and
+  calls `solarix::dom::inject_styles(SOLARIX_STYLES)` at start of `mount()`
+  and `hydrate()`. `inject_styles` behavior per key:
+  1. `<style data-solarix-css="key">` exists with same content → adopts (no
+     action);
+  2. exists with different content → updates text (HMR case);
+  3. doesn't exist → creates in `<head>`, in list order.
+  Dedup by key guaranteed in aggregation. At end, removes from `document`
+  any `<style data-solarix-css>` whose key is no longer in list
+  (css removed between generations).
+- **SSR/dev/production**: existing document assemblers in
+  `solarix-cli` (paths that resolve/inject shell — dev server,
+  `run_ssr_server`, `render_production_shell`, prerender) now inject
+  style tags before `</head>`, same order and key. Content is
+  escaped for `<style>` context: every `</` becomes `<\/`
+  (in valid CSS `<` only appears inside strings, where `\/` is valid
+  escape for `/`), mirroring `<script>` payload rule.
+- **Hydration**: styles live in `<head>`, outside validated root — no
+  change to strict validation. Client adopts by attribute.
+- **HMR**: `.css` change → new generation → root HMR (dispose + mount) →
+  `inject_styles` updates only changed content, no page reload.
+- **`solarix build`**: `render_production_shell` injects into shell; in
+  static mode prerender remains body-only.
 
-### 6.4 Pontos de contrato a atualizar (mesmo change set, AGENTS.md §14)
+### 6.4 Contract points to update (same change set, AGENTS.md §14)
 
-| Documento | Mudança |
+| Document | Change |
 |---|---|
-| `IMPLEMENTATION_CONTRACT_ADDENDUM.md` | decisões novas: árvore de módulos multi-`.rsx`, layout `generated/{client,ssr}`, diretiva `css!`, injeção no head |
-| `AGENTS.md` | §11.1 autoriza as duas capacidades; §5 (regras do compilador: `css!`, decls de módulo) |
-| `DEV_SERVER_SPEC.md` | `app.source` deixa de ser "single entrypoint" (vira raiz da árvore); watcher observa `.css`; injeção de estilo no head; gates de teste |
-| `COMPILER_SPEC.md` | `css!`, reporte de `mod`s, estilos no artefato |
-| `DOM_RUNTIME_SPEC.md` | `inject_styles` (cliente): adotar/atualizar/criar por chave, poda de chaves obsoletas |
-| `IMPLEMENTATION_PLAN.md` / `IMPLEMENTATION_QUESTIONNAIRE.md` | registro do adendo (o addendum prevalece) |
-| `SOLARIX_ALL_SPECS.md` | regenerado por `scripts/generate-all-specs.sh` |
-| `MIGRATION_GUIDE_v0.2.0.md` / `RELEASE_NOTES_v0.2.0.md` | nota do adendo |
+| `IMPLEMENTATION_CONTRACT_ADDENDUM.md` | new decisions: multi-`.rsx` module tree, `generated/{client,ssr}` layout, `css!` directive, head injection |
+| `AGENTS.md` | §11.1 authorizes the two capabilities; §5 (compiler rules: `css!`, module decls) |
+| `DEV_SERVER_SPEC.md` | `app.source` ceases to be "single entrypoint" (becomes tree root); watcher observes `.css`; head style injection; test gates |
+| `COMPILER_SPEC.md` | `css!`, module decl reporting, styles in artifact |
+| `DOM_RUNTIME_SPEC.md` | `inject_styles` (client): adopt/update/create by key, prune stale keys |
+| `IMPLEMENTATION_PLAN.md` / `IMPLEMENTATION_QUESTIONNAIRE.md` | addendum registration (addendum prevails) |
+| `SOLARIX_ALL_SPECS.md` | regenerated by `scripts/generate-all-specs.sh` |
+| `MIGRATION_GUIDE_v0.2.0.md` / `RELEASE_NOTES_v0.2.0.md` | addendum note |
 
-### 6.5 Migração de apps scaffoldados
+### 6.5 Scaffolded app migration
 
-O v0.2.0 **não foi publicado** (crates.io só tem 0.1.0) — nenhum shim de
-compatibilidade. Os caminhos de `include!` nos templates do scaffold mudam
-(`generated/app_client.rs` → `generated/client/mod.rs`; `app_ssr.rs` →
-`ssr/mod.rs`). Um app scaffoldado antes desta mudança quebra no próximo
-`cargo run` com "couldn't read generated/app_client.rs"; o `solarix dev`
-detecta o include obsoleto em `src/client.rs`/`src/bin/solarix-ssr.rs` e
-falha com diagnóstico apontando `MIGRATION_GUIDE_v0.2.0.md` (a correção é
-regenerar os templates ou editar dois `include!`). A guide documenta a
-troca.
+v0.2.0 **was not published** (crates.io only has 0.1.0) — no compat
+shim. Scaffold `include!` paths change:
+- `include!("generated/app_client.rs")` → `include!("generated/client/mod.rs")`
+- `include!("../generated/app_ssr.rs")` → `include!("../generated/ssr/mod.rs")`
 
-## 7. Testes mínimos (portões da §13)
+`solarix dev` detects stale includes and fails with diagnostic pointing to
+`MIGRATION_GUIDE_v0.2.0.md` (code `E-SCAFFOLD-STALE`).
 
-- E2E: **o scaffold padrão não muda** (continua só `app.rsx`, sem demo);
-  o teste de scaffold cria `menu.rsx` + `menu.css` com `css!` por cima do
-  scaffold e verifica: `cargo run` sobe, SSR retorna o `<style>` no `<head>`
-  antes do root, o cliente hidrata sem erro, e editar `menu.css` dispara
-  geração nova. Gate de produção sem material de dev inalterado.
+## 7. Minimum test gates (§13)
 
-- Compilador: fixtures compile-pass/fail — `css!` válido, arquivo ausente,
-  literal inválido, `css!` aninhado, `mod` reportado, ordem/dedup de estilos
-  no artefato, saída `solarix-c` com `__SOLARIX_CSS`.
-- CLI: descoberta transitiva (entry → menu → item), forma `name/mod.rsx`,
-  layout espelhado nos dois alvos, `E-MOD-SOURCE` para `mod` sem `.rsx`,
-  `styles.rs` agregado, caminho fora do projeto rejeitado com span,
-  detecção de include obsoleto pós-migração, watcher dispara com `.css`,
-  shell de dev/build contém os `<style>` com chave e escape.
-- SSR: escape de `</style`, ordem determinística, saída de corpo intacta
-  (estilos não aparecem dentro do root).
-- DOM (wasm): `inject_styles` — cria, dedup, adota igual, atualiza diferente
-  (HMR), poda chave obsoleta.
+- E2E: **default scaffold unchanged** (still only `app.rsx`, no demo);
+  scaffold test creates `menu.rsx` + `menu.css` with `css!` on top of
+  scaffold and verifies: `cargo run` runs, SSR returns `<style>` in
+  `<head>` before root, client hydrates cleanly, editing `menu.css`
+  triggers new generation. Production gate without dev material unchanged.
 
-## 8. Riscos conhecidos
+- Compiler: compile-pass/fail fixtures — valid `css!`, missing file,
+  invalid literal, nested `css!`, `mod` reported, style order/dedup in
+  artifact, `solarix-c` output with `__SOLARIX_CSS`.
+- CLI: transitive discovery (entry → menu → item), `name/mod.rsx` form,
+  mirrored layout on both targets, `E-MOD-SOURCE` for `mod` without `.rsx`,
+  aggregated `styles.rs`, out-of-project path rejected with span,
+  stale-include detection post-migration, watcher fires on `.css`,
+  dev/build shell contains `<style>` with key and escaping.
+- SSR: `</style` escaping, deterministic order, body intact
+  (styles never appear inside root).
+- DOM (wasm): `inject_styles` — create, dedup, adopt equal, update
+  different (HMR), prune stale key.
 
-- Padrão de `include!` validado por spike em rustc do toolchain do projeto
-  (rust-toolchain.toml); se o toolchain mudar, o teste E2E do scaffold pega.
-- Existe mais de um caminho de montagem de documento no `solarix-cli`; os
-  dois pontos já estão mapeados (`render_html`, `render_production_shell`),
-  mas um teste por modo (dev ssr on/off, build ssr/static) garante que
-  nenhum caminho fica sem estilo ou com estilo duplicado.
-- Reescrita de paths em testes existentes do CLI (asserts em
-  `src/generated/app_client.rs`) — churn esperado e aceito.
+## 8. Known risks
 
-## 9. O que fica para o builder
+- `include!` pattern validated by spike on project toolchain
+  (rust-toolchain.toml); if toolchain changes, scaffold E2E test catches it.
+- Multiple document assembly paths in `solarix-cli`; two points
+  already mapped (`render_html`, `render_production_shell`), but one
+  test per mode (dev ssr on/off, build ssr/static) ensures no path
+  misses styles or duplicates them.
+- Path rewrites in existing CLI tests (asserts on
+  `src/generated/app_client.rs`) — expected churn, accepted.
 
-- Posicionar a injeção de estilos nos **dois** pontos de montagem de
-  documento já mapeados: `render_html` (dev, ssr on/off — acompanha
-  `inject_dev_block`) e `render_production_shell` (build, ssr/static).
-  `run_ssr_server` não muda: o filho só substitui `__SOLARIX_SSR_CONTENT__`
-  num shell que já contém os estilos.
-- Passar os estilos da etapa de compilação até `render_html` (hoje essa
-  função recebe root/config/generation — a geração corrente precisa
-  carregar os artefatos).
-- Detalhar o reconhecimento de `css!` usando o scanner/estados léxicos
-  existentes (sem regex solta sobre o fonte).
-- Generalizar o remapping de diagnósticos gerado→`.rsx` do `run_cargo_build`
-  para os múltiplos arquivos espelhados (mesmo par `generated_file`/
-  source-map, um por arquivo alcançado).
-- Escolher o padrão de teste DOM existente (wasm-bindgen-test já usado no
-  repo) para `inject_styles`.
-- Decidir nomes de códigos de diagnóstico `E-CSS-*`/`E-MOD-SOURCE`
-  seguindo o padrão atual.
+## 9. What's left for the builder
+
+- Position style injection at the **two** already-mapped document
+  assembly points: `render_html` (dev, ssr on/off — accompanies
+  `inject_dev_block`) and `render_production_shell` (build, ssr/static).
+  `run_ssr_server` unchanged: child only replaces
+  `__SOLARIX_SSR_CONTENT__` in shell that already contains styles.
+- Pass styles from compilation step to `render_html` (currently this
+  function receives root/config/generation — current generation must
+  carry artifacts).
+- Detail `css!` recognition using existing scanner/lexical states (no
+  loose regex on source).
+- Generalize generated→`.rsx` diagnostic remapping from
+  `run_cargo_build` to multiple mirrored files (same `generated_file`/
+  source-map pair, one per reached file).
+- Choose existing DOM test pattern (wasm-bindgen-test already used in
+  repo) for `inject_styles`.
+- Decide `E-CSS-*`/`E-MOD-SOURCE` diagnostic codes following current
+  pattern.

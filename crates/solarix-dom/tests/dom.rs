@@ -2285,12 +2285,21 @@ fn inject_styles_creates_tags_in_order() {
     assert_eq!(styles.len(), 2);
 
     let first = &styles[0];
-    assert_eq!(first.get_attribute("data-solarix-css"), Some("src/a.css".to_owned()));
+    assert_eq!(
+        first.get_attribute("data-solarix-css"),
+        Some("src/a.css".to_owned())
+    );
     assert_eq!(first.text_content().as_deref(), Some(".a { color: red; }"));
 
     let second = &styles[1];
-    assert_eq!(second.get_attribute("data-solarix-css"), Some("src/b.css".to_owned()));
-    assert_eq!(second.text_content().as_deref(), Some(".b { color: blue; }"));
+    assert_eq!(
+        second.get_attribute("data-solarix-css"),
+        Some("src/b.css".to_owned())
+    );
+    assert_eq!(
+        second.text_content().as_deref(),
+        Some(".b { color: blue; }")
+    );
 
     clear_head_styles();
 }
@@ -2307,7 +2316,10 @@ fn inject_styles_adopts_identical_content() {
     assert_eq!(styles.len(), 1, "should not duplicate identical style");
 
     let style = &styles[0];
-    assert_eq!(style.get_attribute("data-solarix-css"), Some("src/a.css".to_owned()));
+    assert_eq!(
+        style.get_attribute("data-solarix-css"),
+        Some("src/a.css".to_owned())
+    );
     assert_eq!(style.text_content().as_deref(), Some(".a { color: red; }"));
 
     clear_head_styles();
@@ -2319,13 +2331,21 @@ fn inject_styles_updates_changed_content() {
     let head = get_head();
 
     inject_styles(&[("src/a.css", ".a { color: red; }")]).expect("first inject");
-    inject_styles(&[("src/a.css", ".a { color: blue; }")]).expect("second inject with different content");
+    inject_styles(&[("src/a.css", ".a { color: blue; }")])
+        .expect("second inject with different content");
 
     let styles = get_styles_in_head(&head);
-    assert_eq!(styles.len(), 1, "should update existing style, not duplicate");
+    assert_eq!(
+        styles.len(),
+        1,
+        "should update existing style, not duplicate"
+    );
 
     let style = &styles[0];
-    assert_eq!(style.get_attribute("data-solarix-css"), Some("src/a.css".to_owned()));
+    assert_eq!(
+        style.get_attribute("data-solarix-css"),
+        Some("src/a.css".to_owned())
+    );
     assert_eq!(style.text_content().as_deref(), Some(".a { color: blue; }"));
 
     clear_head_styles();
@@ -2348,7 +2368,10 @@ fn inject_styles_prunes_removed_keys() {
     assert_eq!(styles.len(), 1, "should remove style for missing key");
 
     let style = &styles[0];
-    assert_eq!(style.get_attribute("data-solarix-css"), Some("src/a.css".to_owned()));
+    assert_eq!(
+        style.get_attribute("data-solarix-css"),
+        Some("src/a.css".to_owned())
+    );
 
     clear_head_styles();
 }
