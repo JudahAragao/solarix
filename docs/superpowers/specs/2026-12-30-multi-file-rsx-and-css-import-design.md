@@ -138,8 +138,10 @@ sem reload.
   base path implícita pelo próprio caminho fonte que já recebe). O artefato
   carrega, para cada entrada, o caminho resolvido **e o span** do literal.
 - O caminho resolvido deve permanecer dentro da raiz do projeto; fora →
-  diagnóstico `E-CSS-PATH` emitido **pelo CLI** (único que conhece a raiz),
-  usando o span carregado no artefato para arquivo/linha/coluna.
+  diagnóstico `E-CSS-PATH` emitido **pelo compilador** (ele normaliza a
+  partir do parâmetro `file`, que é sempre relativo à raiz — o CLI garante
+  isso ao passar os caminhos), com span do literal. O artefato carrega a
+  chave já normalizada.
 - `solarix-c` (single-file) aceita `css!`: o código gerado embute a própria
   lista como `pub static __SOLARIX_CSS: &[(&str, &str)]` (com
   `#[allow(dead_code)]` quando não consumida) — conteúdo disponível, sem
