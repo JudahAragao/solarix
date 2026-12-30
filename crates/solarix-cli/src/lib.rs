@@ -2195,6 +2195,11 @@ pub fn run_ssr_server(render: fn(&str) -> String) -> Result<(), DevError> {
         .unwrap_or(0);
     let protocol = std::env::var("SOLARIX_SSR_PROTOCOL").unwrap_or_else(|_| DEV_PROTOCOL.into());
     let shutdown_token = std::env::var("SOLARIX_SSR_SHUTDOWN_TOKEN").unwrap_or_default();
+    // Children inherit the development server's stderr (server.log); a panic
+    // here must leave a trace so an early child exit stays diagnosable.
+    std::panic::set_hook(Box::new(|info| {
+        eprintln!("solarix ssr: panic: {info}");
+    }));
     let build_root = production_shell_root();
     let shell_template =
         match std::env::var_os("SOLARIX_SSR_SHELL") {
@@ -2235,14 +2240,17 @@ pub fn run_ssr_server(render: fn(&str) -> String) -> Result<(), DevError> {
             .unwrap_or("/");
         // The shutdown token only exists in development; an empty token must
         // never authorize a shutdown request.
-        if dev_mode
-            && !shutdown_token.is_empty()
-            && path == "/__solarix/shutdown"
-            && header(&request, "X-Solarix-Shutdown-Token") == Some(shutdown_token.as_str())
-        {
-            let response = http_response("200 OK", "text/plain", b"shutting down");
-            let _ = stream.write_all(&response);
-            return Ok(());
+        if dev_mode && !shutdown_token.is_empty() && path == "/__solarix/shutdown" {
+            let provided = header(&request, "X-Solarix-Shutdown-Token");
+            if provided == Some(shutdown_token.as_str()) {
+                let response = http_response("200 OK", "text/plain", b"shutting down");
+                let _ = stream.write_all(&response);
+                eprintln!("solarix ssr: generation {generation} accepted shutdown on port {port}");
+                return Ok(());
+            }
+            eprintln!(
+                "solarix ssr: generation {generation} rejected shutdown token {provided:?} on port {port}"
+            );
         }
         let render_document = |request_path: &str| -> Vec<u8> {
             let route_path = if request_path == "/index.html" {
@@ -3549,11 +3557,17 @@ fn serve_generation_document(path: &str, state: &SupervisorState) -> Vec<u8> {
         Some(generation) => match generation.ssr_port {
             Some(port) => match request_ssr(port, path) {
                 Ok(bytes) => ("200 OK", "text/html; charset=utf-8", bytes.into_bytes()),
-                Err(error) => (
-                    "502 Bad Gateway",
-                    "text/plain",
-                    format!("SSR child unavailable: {error}").into_bytes(),
-                ),
+                Err(error) => {
+                    eprintln!(
+                        "solarix: SSR request for generation {} on port {port} failed: {error}",
+                        generation.id
+                    );
+                    (
+                        "502 Bad Gateway",
+                        "text/plain",
+                        format!("SSR child unavailable: {error}").into_bytes(),
+                    )
+                }
             },
             None => (
                 "200 OK",

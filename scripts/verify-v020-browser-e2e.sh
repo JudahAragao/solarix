@@ -56,7 +56,7 @@ server_pid=$!
 "$driver" --port="$driver_port" >"$work_root/driver.log" 2>&1 &
 driver_pid=$!
 
-python3 - "$app_root/src/app.rsx" "$app_root/src/client.rs" "$server_port" "$driver_port" <<'PY'
+if ! python3 - "$app_root/src/app.rsx" "$app_root/src/client.rs" "$server_port" "$driver_port" <<'PY'
 import json, pathlib, sys, time, urllib.request
 
 app_source = pathlib.Path(sys.argv[1])
@@ -194,5 +194,12 @@ try:
 finally:
     request("DELETE", f"/session/{session_id}")
 PY
+then
+    echo "browser gate failed; development server log:" >&2
+    cat "$work_root/server.log" >&2 || true
+    echo "browser gate failed; chromedriver log:" >&2
+    cat "$work_root/driver.log" >&2 || true
+    exit 1
+fi
 
 echo "solarix v0.2.0 browser HMR gate passed"
