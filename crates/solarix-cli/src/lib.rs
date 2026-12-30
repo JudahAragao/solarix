@@ -684,6 +684,20 @@ fn install_signal_handlers() {
 #[cfg(not(unix))]
 fn install_signal_handlers() {}
 
+#[cfg(unix)]
+fn trace_dev_exit() {
+    extern "C" fn trace_exit() {
+        eprintln!("solarix ssr: exiting without shutdown request");
+    }
+    // SAFETY: `trace_exit` only writes to stderr, which is allowed at exit.
+    unsafe {
+        libc::atexit(trace_exit);
+    }
+}
+
+#[cfg(not(unix))]
+fn trace_dev_exit() {}
+
 fn stop_requested(state: &Arc<Mutex<SupervisorState>>) -> bool {
     TERMINATE_REQUESTED.load(Ordering::Relaxed)
         || state.lock().map(|guard| guard.stopped).unwrap_or(true)
@@ -2203,12 +2217,7 @@ pub fn run_ssr_server(render: fn(&str) -> String) -> Result<(), DevError> {
     if dev_mode {
         // Signals bypass atexit, so this line separates a silent clean exit
         // from an external kill when the child disappears without a trace.
-        extern "C" fn trace_exit() {
-            eprintln!("solarix ssr: exiting without shutdown request");
-        }
-        unsafe {
-            libc::atexit(trace_exit);
-        }
+        trace_dev_exit();
     }
     let build_root = production_shell_root();
     let shell_template =
