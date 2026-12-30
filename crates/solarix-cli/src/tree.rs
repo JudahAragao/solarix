@@ -4,7 +4,7 @@
 //! compiles each for both client and SSR targets, mirrors the module structure
 //! under `src/generated/{client,ssr}/`, and aggregates styles.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -37,7 +37,7 @@ pub fn compile_tree(
     generation: u64,
 ) -> Result<CompiledTree, DevError> {
     let source_path = root.join(&config.source);
-    let source_dir = source_path.parent().unwrap_or_else(|| Path::new(""));
+    let _source_dir = source_path.parent().unwrap_or_else(|| Path::new(""));
 
     // Normalize entry path relative to root
     let entry_relative = config
@@ -216,7 +216,7 @@ pub fn compile_tree(
     }
 
     // Write styles.rs
-    let styles_rs_path = root.join("src/generated/styles.rs");
+    let _styles_rs_path = root.join("src/generated/styles.rs");
     let styles_entries: Vec<String> = styles
         .iter()
         .map(|(key, content)| format!("    ({:?}, {:?}),", key, escape_rust_string(content)))
@@ -225,7 +225,7 @@ pub fn compile_tree(
         "#[allow(dead_code)]\npub static SOLARIX_STYLES: &[(&str, &str)] = &[\n{}\n];\n",
         styles_entries.join("\n")
     );
-    fs::write(&root.join("src/generated/styles.rs"), styles_rs_content)?;
+    fs::write(root.join("src/generated/styles.rs"), styles_rs_content)?;
 
     Ok(CompiledTree { units, styles })
 }

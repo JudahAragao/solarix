@@ -78,9 +78,7 @@ pub(crate) fn scan_top_level(source: &str, file: &str, base: Option<&Path>) -> T
             continue;
         }
         if bytes[i] == b'}' {
-            if brace_depth > 0 {
-                brace_depth -= 1;
-            }
+            brace_depth = brace_depth.saturating_sub(1);
             i += 1;
             continue;
         }
@@ -414,12 +412,14 @@ fn skip_mod_declaration(source: &str, mod_start: usize) -> usize {
         i += 1;
     }
     // Skip optional `pub`
-    if i + 3 <= source.len() && &source[i..i + 3] == "pub" {
-        if i + 3 < source.len() && source.as_bytes()[i + 3].is_ascii_whitespace() {
-            i += 3;
-            while i < source.len() && source.as_bytes()[i].is_ascii_whitespace() {
-                i += 1;
-            }
+    if i + 3 <= source.len()
+        && &source[i..i + 3] == "pub"
+        && i + 3 < source.len()
+        && source.as_bytes()[i + 3].is_ascii_whitespace()
+    {
+        i += 3;
+        while i < source.len() && source.as_bytes()[i].is_ascii_whitespace() {
+            i += 1;
         }
     }
     // Skip identifier
@@ -438,92 +438,6 @@ fn skip_mod_declaration(source: &str, mod_start: usize) -> usize {
         i += 1;
     }
     i
-}
-
-/// Replaces the first `css!` directive with the `pub static __SOLARIX_CSS`
-/// constant containing all styles, and removes subsequent `css!` directives.
-pub(crate) fn rewrite_css_directives(
-    source: &str,
-    file: &str,
-    base: Option<&Path>,
-    styles: &[StyleEntry], // (key, content) already resolved
-) -> Result<String, Vec<Diagnostic>> {
-    let mut diagnostics = Vec::new();
-    let scan = scan_top_level(source, file, base);
-
-    // Validate all css! directives first
-    for dir in &scan.css_directives {
-        // Check base path
-        if base.is_none() {
-            diagnostics.push(Diagnostic::at(
-                file,
-                source,
-                dir.span,
-                "E-CSS-BASE",
-                "css! requires a base path for file resolution; use compile_artifact_at",
-            ));
-        }
-
-        // Check path escape
-        if dir.literal.starts_with("..")
-            || dir.literal.starts_with('/')
-            || dir.literal.contains("\\")
-        {
-            diagnostics.push(Diagnostic::at(
-                file,
-                source,
-                dir.span,
-                "E-CSS-PATH",
-                format!(
-                    "css! path must be relative and within project: {}",
-                    dir.literal
-                ),
-            ));
-        }
-    }
-
-    if !diagnostics.is_empty() {
-        return Err(diagnostics);
-    }
-
-    // Build the replacement constant
-    let entries: Vec<String> = styles
-        .iter()
-        .map(|entry| {
-            format!(
-                "    (\"{}\", {}),",
-                entry.key,
-                escape_rust_string(&entry.content)
-            )
-        })
-        .collect();
-
-    let const_code = if entries.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "#[allow(dead_code)]\npub static __SOLARIX_CSS: &[(&str, &str)] = &[\n{}\n];\n\n",
-            entries.join("\n")
-        )
-    };
-
-    // Now do the actual rewrite: replace first css! with const, remove others
-    let mut output = String::with_capacity(source.len() + const_code.len());
-    let mut last = 0usize;
-    let mut first = true;
-
-    for dir in &scan.css_directives {
-        output.push_str(&source[last..dir.span.start]);
-        if first {
-            output.push_str(&const_code);
-            first = false;
-        }
-        // Subsequent css! become empty
-        last = dir.span.end;
-    }
-    output.push_str(&source[last..]);
-
-    Ok(output)
 }
 
 /// Version that accepts a pre-computed scan result to avoid re-scanning.

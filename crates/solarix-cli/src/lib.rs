@@ -1622,7 +1622,7 @@ fn build_generation_inner(
 ) -> Result<Generation, DevError> {
     fs::create_dir_all(temp_root)?;
     let source_path = root.join(&config.source);
-    let source = fs::read_to_string(&source_path).map_err(|error| {
+    let _source = fs::read_to_string(&source_path).map_err(|error| {
         DevError::Diagnostics(vec![DiagnosticMessage {
             phase: "build".into(),
             code: "E-SOURCE-READ".into(),
@@ -2192,6 +2192,7 @@ fn source_line_for(root: &Path, file: &str, line: usize) -> Option<String> {
         .map(str::to_owned)
 }
 
+#[allow(dead_code)]
 fn source_map_json(client: &CompileArtifact, ssr: &CompileArtifact) -> serde_json::Value {
     fn entries(artifact: &CompileArtifact) -> Vec<serde_json::Value> {
         artifact.source_map.iter().map(|entry| serde_json::json!({
@@ -2634,6 +2635,7 @@ fn resolve_ssr_port(
     Ok(3000)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_html(
     root: &Path,
     config: &Config,
@@ -5790,7 +5792,7 @@ fn dev_html_contains_styles_before_head_close() {
     .expect("write app.rsx");
     fs::write(src.join("menu.css"), ".menu { color: red; }</style>").expect("write menu.css");
 
-    let config = Config {
+    let _config = Config {
         source: PathBuf::from("src/app.rsx"),
         ..Config::default()
     };
@@ -5870,7 +5872,7 @@ fn production_shell_contains_styles_both_modes() {
 #[test]
 fn ssr_content_never_contains_styles() {
     let shell = r#"<html><head></head><body>__SOLARIX_SSR_CONTENT__</body></html>"#;
-    let config = Config {
+    let _config = Config {
         ssr: true,
         ..Config::default()
     };
@@ -5994,7 +5996,7 @@ fn generation_failure_restores_generated_tree() {
     };
 
     // First compile - should succeed
-    let tree1 = compile_tree(&root, &config, 1).expect("first compile");
+    let _tree1 = compile_tree(&root, &config, 1).expect("first compile");
     let client_mod_rs = root.join("src/generated/client/mod.rs");
     let ssr_mod_rs = root.join("src/generated/ssr/mod.rs");
     let styles_rs = root.join("src/generated/styles.rs");
@@ -6002,9 +6004,9 @@ fn generation_failure_restores_generated_tree() {
     assert!(ssr_mod_rs.exists());
     assert!(styles_rs.exists());
 
-    let client_content1 = fs::read_to_string(&client_mod_rs).expect("read client1");
-    let ssr_content1 = fs::read_to_string(&ssr_mod_rs).expect("read ssr1");
-    let styles_content1 = fs::read_to_string(&styles_rs).expect("read styles1");
+    let _client_content1 = fs::read_to_string(&client_mod_rs).expect("read client1");
+    let _ssr_content1 = fs::read_to_string(&ssr_mod_rs).expect("read ssr1");
+    let _styles_content1 = fs::read_to_string(&styles_rs).expect("read styles1");
 
     // Corrupt the source - compiler is permissive so this will succeed but produce invalid output
     fs::write(src.join("app.rsx"), "invalid rsx syntax <unclosed").expect("corrupt app.rsx");
