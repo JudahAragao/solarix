@@ -32,10 +32,11 @@ These documents resolve the operational contracts while preserving the establish
 | `SSR_HYDRATION_SPEC.md` | SSR/client equivalence, markers, hydration, mismatch recovery |
 | `MEMORY_LIFECYCLE_SPEC.md` | Scope tree, resource ownership, teardown |
 | `DEV_SERVER_SPEC.md` | Development server, watcher, diagnostics, reload and HMR |
+| `ROUTER_SPEC.md` | Client-side router: routes, params, query, navigation, SSR/hydration, dev fallback |
 
 Read in that order. MUST/MUST NOT are normative.
 
-These specs do not add fragments, keyed reconciliation, spread props, `rsx!`, streaming SSR, Suspense, routing, global state, or multithreaded execution.
+The v0.1.0 runtime specs do not add fragments, keyed reconciliation, spread props, `rsx!`, streaming SSR, Suspense, global state, or multithreaded execution. The v0.2.0 client-side router is specified in `ROUTER_SPEC.md`.
 
 The v0.2.0 development contract adds one host-only package, `solarix-cli`, and
 a one-package consumer scaffold. It coordinates
@@ -66,8 +67,8 @@ The v0.2.0 development workflow is implemented across the six packages at
 proxy, `solarix-dev/v1` protocol, browser diagnostics, reload, root HMR,
 production-exclusion, and package/install flows are covered by the repository
 gates (`scripts/verify-v020-e2e.sh`, `scripts/verify-v020-browser-e2e.sh`,
-`scripts/verify-v020-production.sh`, `scripts/verify-v020-release.sh`, and
-`scripts/verify-v020-build.sh`).
+`scripts/verify-v020-production.sh`, `scripts/verify-v020-release.sh`,
+`scripts/verify-v020-build.sh`, and `scripts/verify-v020-router.sh`).
 The coordinated `0.2.0` release applies to all six packages. The repository
 gates also include a `cargo publish --dry-run` publication rehearsal.
 
@@ -93,8 +94,8 @@ Create a simple one-package application:
 
 ```bash
 cargo install solarix-cli --version 0.2.0 --locked
-solarix new minha-app
-cd minha-app
+solarix new my-app
+cd my-app
 cargo run
 ```
 
@@ -490,7 +491,8 @@ Build a small source-located AST with element, component, text, and expression n
 ## 7. Code generation
 
 - Slot IDs are sequential, deterministic, and assigned in depth-first source order per component template.
-- Client and SSR use the same traversal and slot-ID algorithm.
+- Client and SSR use the same traversal and slot-ID algorithm across the whole compilation unit, so the same markup template produces identical marker IDs for both targets.
+- Shared `.rsx` functions should keep one markup body and select the target-aware return type (for example a `#[cfg]`-gated `DomNode` type alias). Duplicating markup in separate client/SSR functions changes the slot sequence and breaks marker parity.
 - Generated code uses fully qualified Solarix paths, not injected wildcard imports.
 - Custom tags generate ordinary Rust function calls plus typed props struct literals; this is generated output, not public syntax.
 - Identical source/options/compiler version produce deterministic output.
@@ -1173,8 +1175,8 @@ The official first-use workflow is:
 
 ```bash
 cargo install solarix-cli --version 0.2.0 --locked
-solarix new minha-app
-cd minha-app
+solarix new my-app
+cd my-app
 cargo run
 ```
 
@@ -1214,7 +1216,7 @@ unknown port.
 `solarix new` generates one Cargo package, not a three-crate workspace:
 
 ```text
-minha-app/
+my-app/
 ├── Cargo.toml
 ├── solarix.toml
 ├── index.html
@@ -1779,9 +1781,11 @@ and supervisor-driven shell replacement.
 
 ## 18. Dependencies and versions
 
-The development-only dependencies are confined to `solarix-cli`. Candidate
-dependencies include Tokio, Axum, `notify`, Serde, `serde_json`, hashing, and
-`wasm-bindgen-cli-support`. Each dependency MUST be checked for license,
+The development-only dependencies are confined to `solarix-cli`. Its current
+dependencies are `serde`, `serde_json`, `toml`, `wasm-bindgen-cli-support`, and
+`solarix-compiler`; `libc` is used on Unix for signal handlers. The server and
+watcher use the standard library (`TcpListener`, threads, and polling), not
+Tokio, Axum, or `notify`. Each dependency MUST be checked for license,
 maintenance, Rust 2024 compatibility, native/WASM impact, and size before
 addition.
 
@@ -1895,8 +1899,10 @@ Neither command mutates a Rust toolchain or installs a target.
 The generated package contains one host binary named `solarix-dev`, one native
 SSR binary named `solarix-ssr`, and a `cdylib`/`rlib` library target for the
 WASM client. `src/generated/` is build-owned. The generated app source has
-target-gated client/SSR return types, so one `.rsx` source is compiled twice
-without making `DomNode` available to native code.
+target-gated client/SSR return types (a target-gated `DomNode` type alias),
+so one `.rsx` source and one markup template are compiled twice without
+making `DomNode` available to native code and without diverging slot IDs
+between client and SSR.
 
 ## 22. Generation manifest schema
 
@@ -1908,6 +1914,7 @@ without making `DomNode` available to native code.
   "generation": 12,
   "compiler_version": "0.2.0",
   "marker_protocol": "solarix:v1",
+  "websocket_token": "...",
   "client_changed": true,
   "ssr_changed": false,
   "assets": {
@@ -1928,18 +1935,20 @@ and immediately previous generation are retained.
 
 The native SSR child exposes `GET /__solarix/health` on an internal loopback
 port and returns JSON containing the generation and `solarix-dev/v1`. The
-supervisor requires a valid response within 5 seconds and retries readiness for
-up to 30 attempts. It terminates the old child only after the new child is
-healthy; graceful termination has a 2-second deadline before forced
-termination.
+supervisor requires health readiness within a 5-second budget and retries the
+probe for up to 30 attempts; each probe has a 250 ms timeout. It terminates
+the old child only after the new child is healthy; graceful termination has a
+2-second deadline before forced termination. Regular SSR page responses use a
+5-second read timeout.
 
 The public server accepts GET and WebSocket upgrade requests only. Unknown
-paths return `404`; while the first build is running, `/` returns `503`. Asset
-responses use immutable generation URLs, `application/javascript` or
-`application/wasm`, and `Cache-Control: no-store` in development. Source files,
-Cargo files, lockfiles and paths escaping `public/` or the active generation
-are never served. The public supervisor owns the configured port; port `0` is
-invalid.
+paths return `404`, except route-like paths, which fall back to the active
+ssr document as described in section 9; while the first build is running, `/`
+returns `503`. Asset responses use immutable generation URLs,
+`application/javascript` or `application/wasm`, and `Cache-Control: no-store`
+in development. Source files, Cargo files, lockfiles and paths escaping
+`public/` or the active generation are never served. The public supervisor owns
+the configured port; port `0` is invalid.
 
 ## 24. WebSocket schema and ordering
 
@@ -1990,7 +1999,11 @@ The repository gates are:
 - `scripts/verify-v020-release.sh` for package/install and the
   `cargo publish --dry-run` publication rehearsal;
 - `scripts/verify-v020-build.sh` for `solarix build` output structure,
-  production binary serving, and browser hydration of the static export.
+  production binary serving, and browser hydration of the static export;
+- `scripts/verify-v020-router.sh` for route matching, `use_params()`,
+  `use_query()`, `<Link>` navigation with `pushState`, `popstate`, scroll
+  restoration, client guards, page replacement disposal, SSR route rendering,
+  hydration parity, and development server SPA fallback.
 
 ## 27. Mandatory completion gates
 
@@ -2016,8 +2029,9 @@ tests in the repository:
 7. `solarix.toml` uses complete TOML parsing with unknown-field, type, span and
    semantic validation tests.
 8. A release test packages all six packages, rehearses publication with
-   `cargo publish --dry-run`, and installs `solarix-cli` locally to scaffold
-   a consumer application.
+   `cargo publish --dry-run` for every package whose workspace dependencies
+   exist on crates.io (all six after the dependency versions are published),
+   and installs `solarix-cli` locally to scaffold a consumer application.
 9. Workspace manifests pass format, Clippy with `-D warnings`, and tests
    without redundant metadata warnings.
 10. The production build gate proves `solarix build` output structure, the
@@ -2025,8 +2039,9 @@ tests in the repository:
    browser hydration of the prerendered static export.
 11. The router gate proves route matching (`/`, `/about`, `/post/:id`, `*`),
    parameter capture via `use_params()`, query string via `use_query()`,
-   `<Link>` navigation with `pushState`, `popstate` back/forward, page
-   replacement disposal, SSR route rendering, and hydration parity.
+   `<Link>` navigation with `pushState`, `popstate` back/forward, scroll
+   restoration, client guards, page replacement disposal, SSR route rendering,
+   hydration parity, and development server SPA fallback.
 
 The v0.2.0 release MUST NOT be declared complete when a gate is only manually
 observed or documented without an automated assertion.
@@ -2147,7 +2162,9 @@ keyed reconciliation, and no state preservation between routes.
   the target route. It reads current signal values with `.get()` at that
   instant.
 - The guard cannot contain `.rsx`/JSX; components are mounted, not evaluated
-  as booleans. Redirect targets must be other declared `<Route>` paths.
+  as booleans. Redirect targets should be other declared `<Route>` paths; the
+  runtime re-matches the target, and an undeclared target matches no route and
+  leaves the range empty.
 
 ### 5.2 Hooks: function not reactive vs signal inside an effect
 
@@ -2190,7 +2207,7 @@ lifecycle the v0.2.0 router does not yet manage simply.
 ### 5.3 Links
 
 ```rust
-<Link href="/about">Sobre</Link>
+<Link href="/about">About</Link>
 <Link href="/post/42">Post 42</Link>
 ```
 
@@ -2330,11 +2347,16 @@ anchor normally.
 
 The compiler validates:
 - `path` and `href` are static string literals (not expressions).
-- `page` refers to a component/function in scope.
+- `page` is a non-markup expression; Rust name resolution and types are
+  checked by `rustc`.
 - Duplicate `path` values within one `<Router>` are rejected.
 - `*` may only appear as the last `<Route>` child.
-- `scroll` is `bool` (default `false`).
-- `guard` is a function path in scope with signature `fn() -> Option<&'static str>`.
+- `scroll` is `true`, `false`, or a non-markup boolean expression; `rustc`
+  enforces the `bool` type through the typed route table.
+- `guard` is a non-markup function path; `rustc` enforces the
+  `fn() -> Option<&'static str>` signature through the typed route table.
+- Redirect targets are not resolved by the compiler. The runtime re-matches
+  each target; a target that matches no declared route leaves the range empty.
 
 ## 9. Development server
 

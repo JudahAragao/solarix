@@ -53,8 +53,8 @@ The official first-use workflow is:
 
 ```bash
 cargo install solarix-cli --version 0.2.0 --locked
-solarix new minha-app
-cd minha-app
+solarix new my-app
+cd my-app
 cargo run
 ```
 
@@ -94,7 +94,7 @@ unknown port.
 `solarix new` generates one Cargo package, not a three-crate workspace:
 
 ```text
-minha-app/
+my-app/
 ├── Cargo.toml
 ├── solarix.toml
 ├── index.html
@@ -659,9 +659,11 @@ and supervisor-driven shell replacement.
 
 ## 18. Dependencies and versions
 
-The development-only dependencies are confined to `solarix-cli`. Candidate
-dependencies include Tokio, Axum, `notify`, Serde, `serde_json`, hashing, and
-`wasm-bindgen-cli-support`. Each dependency MUST be checked for license,
+The development-only dependencies are confined to `solarix-cli`. Its current
+dependencies are `serde`, `serde_json`, `toml`, `wasm-bindgen-cli-support`, and
+`solarix-compiler`; `libc` is used on Unix for signal handlers. The server and
+watcher use the standard library (`TcpListener`, threads, and polling), not
+Tokio, Axum, or `notify`. Each dependency MUST be checked for license,
 maintenance, Rust 2024 compatibility, native/WASM impact, and size before
 addition.
 
@@ -775,8 +777,10 @@ Neither command mutates a Rust toolchain or installs a target.
 The generated package contains one host binary named `solarix-dev`, one native
 SSR binary named `solarix-ssr`, and a `cdylib`/`rlib` library target for the
 WASM client. `src/generated/` is build-owned. The generated app source has
-target-gated client/SSR return types, so one `.rsx` source is compiled twice
-without making `DomNode` available to native code.
+target-gated client/SSR return types (a target-gated `DomNode` type alias),
+so one `.rsx` source and one markup template are compiled twice without
+making `DomNode` available to native code and without diverging slot IDs
+between client and SSR.
 
 ## 22. Generation manifest schema
 
@@ -788,6 +792,7 @@ without making `DomNode` available to native code.
   "generation": 12,
   "compiler_version": "0.2.0",
   "marker_protocol": "solarix:v1",
+  "websocket_token": "...",
   "client_changed": true,
   "ssr_changed": false,
   "assets": {
@@ -808,18 +813,20 @@ and immediately previous generation are retained.
 
 The native SSR child exposes `GET /__solarix/health` on an internal loopback
 port and returns JSON containing the generation and `solarix-dev/v1`. The
-supervisor requires a valid response within 5 seconds and retries readiness for
-up to 30 attempts. It terminates the old child only after the new child is
-healthy; graceful termination has a 2-second deadline before forced
-termination.
+supervisor requires health readiness within a 5-second budget and retries the
+probe for up to 30 attempts; each probe has a 250 ms timeout. It terminates
+the old child only after the new child is healthy; graceful termination has a
+2-second deadline before forced termination. Regular SSR page responses use a
+5-second read timeout.
 
 The public server accepts GET and WebSocket upgrade requests only. Unknown
-paths return `404`; while the first build is running, `/` returns `503`. Asset
-responses use immutable generation URLs, `application/javascript` or
-`application/wasm`, and `Cache-Control: no-store` in development. Source files,
-Cargo files, lockfiles and paths escaping `public/` or the active generation
-are never served. The public supervisor owns the configured port; port `0` is
-invalid.
+paths return `404`, except route-like paths, which fall back to the active
+ssr document as described in section 9; while the first build is running, `/`
+returns `503`. Asset responses use immutable generation URLs,
+`application/javascript` or `application/wasm`, and `Cache-Control: no-store`
+in development. Source files, Cargo files, lockfiles and paths escaping
+`public/` or the active generation are never served. The public supervisor owns
+the configured port; port `0` is invalid.
 
 ## 24. WebSocket schema and ordering
 
@@ -870,7 +877,11 @@ The repository gates are:
 - `scripts/verify-v020-release.sh` for package/install and the
   `cargo publish --dry-run` publication rehearsal;
 - `scripts/verify-v020-build.sh` for `solarix build` output structure,
-  production binary serving, and browser hydration of the static export.
+  production binary serving, and browser hydration of the static export;
+- `scripts/verify-v020-router.sh` for route matching, `use_params()`,
+  `use_query()`, `<Link>` navigation with `pushState`, `popstate`, scroll
+  restoration, client guards, page replacement disposal, SSR route rendering,
+  hydration parity, and development server SPA fallback.
 
 ## 27. Mandatory completion gates
 
@@ -896,8 +907,9 @@ tests in the repository:
 7. `solarix.toml` uses complete TOML parsing with unknown-field, type, span and
    semantic validation tests.
 8. A release test packages all six packages, rehearses publication with
-   `cargo publish --dry-run`, and installs `solarix-cli` locally to scaffold
-   a consumer application.
+   `cargo publish --dry-run` for every package whose workspace dependencies
+   exist on crates.io (all six after the dependency versions are published),
+   and installs `solarix-cli` locally to scaffold a consumer application.
 9. Workspace manifests pass format, Clippy with `-D warnings`, and tests
    without redundant metadata warnings.
 10. The production build gate proves `solarix build` output structure, the
@@ -905,8 +917,9 @@ tests in the repository:
    browser hydration of the prerendered static export.
 11. The router gate proves route matching (`/`, `/about`, `/post/:id`, `*`),
    parameter capture via `use_params()`, query string via `use_query()`,
-   `<Link>` navigation with `pushState`, `popstate` back/forward, page
-   replacement disposal, SSR route rendering, and hydration parity.
+   `<Link>` navigation with `pushState`, `popstate` back/forward, scroll
+   restoration, client guards, page replacement disposal, SSR route rendering,
+   hydration parity, and development server SPA fallback.
 
 The v0.2.0 release MUST NOT be declared complete when a gate is only manually
 observed or documented without an automated assertion.

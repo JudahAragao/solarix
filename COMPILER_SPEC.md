@@ -64,7 +64,8 @@ Build a small source-located AST with element, component, text, and expression n
 ## 7. Code generation
 
 - Slot IDs are sequential, deterministic, and assigned in depth-first source order per component template.
-- Client and SSR use the same traversal and slot-ID algorithm.
+- Client and SSR use the same traversal and slot-ID algorithm across the whole compilation unit, so the same markup template produces identical marker IDs for both targets.
+- Shared `.rsx` functions should keep one markup body and select the target-aware return type (for example a `#[cfg]`-gated `DomNode` type alias). Duplicating markup in separate client/SSR functions changes the slot sequence and breaks marker parity.
 - Generated code uses fully qualified Solarix paths, not injected wildcard imports.
 - Custom tags generate ordinary Rust function calls plus typed props struct literals; this is generated output, not public syntax.
 - Identical source/options/compiler version produce deterministic output.

@@ -1321,7 +1321,7 @@ fn scaffold_files(name: &str) -> Vec<(&'static str, String)> {
     vec![
         ("Cargo.toml", format!(r##"[package]
 name = "{name}"
-version = "0.1.0"
+version = "{version}"
 edition = "2024"
 default-run = "solarix-dev"
 
@@ -1392,49 +1392,21 @@ mode = "ssr"
         ("src/app.rsx", r##"#[cfg(target_arch = "wasm32")]
 use solarix_dom::DomNode;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(target_arch = "wasm32"))]
+type DomNode = String;
+
 #[allow(non_snake_case)]
 pub fn Home() -> DomNode {
     <div class="solarix-app"><h1>Home</h1><p>Welcome to Solarix</p></div>
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(non_snake_case)]
-pub fn Home() -> String {
-    <div class="solarix-app"><h1>Home</h1><p>Welcome to Solarix</p></div>
-}
-
-#[cfg(target_arch = "wasm32")]
 #[allow(non_snake_case)]
 pub fn About() -> DomNode {
     <div class="solarix-app"><h1>About</h1><p>Development scaffold</p></div>
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(non_snake_case)]
-pub fn About() -> String {
-    <div class="solarix-app"><h1>About</h1><p>Development scaffold</p></div>
-}
-
-#[cfg(target_arch = "wasm32")]
 #[allow(non_snake_case)]
 pub fn App() -> DomNode {
-    <main>
-        <Router>
-            <Route path="/" page={Home} />
-            <Route path="/about" page={About} />
-            <Route path="*" page={Home} />
-        </Router>
-        <nav>
-            <Link href="/">Home</Link>
-            <Link href="/about">About</Link>
-        </nav>
-    </main>
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(non_snake_case)]
-pub fn App() -> String {
     <main>
         <Router>
             <Route path="/" page={Home} />
@@ -1451,6 +1423,7 @@ pub fn App() -> String {
         .to_owned()),
         ("src/client.rs", r##"use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
+#[allow(unused_imports)]
 use solarix::prelude::*;
 
 include!("generated/app_client.rs");
@@ -2753,14 +2726,23 @@ fn request_ssr_shutdown(port: u16, token: &str) {
     let _ = stream.write_all(request.as_bytes());
 }
 
+const SSR_RESPONSE_READ_TIMEOUT: Duration = Duration::from_secs(5);
+const SSR_HEALTH_BUDGET: Duration = Duration::from_secs(5);
+const SSR_HEALTH_PROBE_TIMEOUT: Duration = Duration::from_millis(250);
+
 fn request_ssr(port: u16, path: &str) -> Result<String, DevError> {
+    request_ssr_with_timeout(port, path, SSR_RESPONSE_READ_TIMEOUT)
+}
+
+fn request_ssr_with_timeout(port: u16, path: &str, timeout: Duration) -> Result<String, DevError> {
+    let connect_timeout = timeout.min(Duration::from_millis(100));
     let mut stream = TcpStream::connect_timeout(
         &SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
-        Duration::from_millis(100),
+        connect_timeout,
     )
     .map_err(|error| DevError::Message(format!("cannot connect to SSR child: {error}")))?;
     stream
-        .set_read_timeout(Some(Duration::from_millis(250)))
+        .set_read_timeout(Some(timeout))
         .map_err(|error| DevError::Message(format!("cannot configure SSR socket: {error}")))?;
     let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
     stream
@@ -2790,6 +2772,7 @@ fn wait_for_ssr_health(
     delay: Duration,
     mut child: Option<&mut Child>,
 ) -> Result<(), DevError> {
+    let deadline = Instant::now() + SSR_HEALTH_BUDGET;
     for attempt in 0..attempts {
         if let Some(child) = child.as_deref_mut()
             && let Ok(Some(status)) = child.try_wait()
@@ -2801,7 +2784,12 @@ fn wait_for_ssr_health(
                 generation,
             )]));
         }
-        if let Ok(body) = request_ssr(port, "/__solarix/health")
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let probe_timeout = remaining.min(SSR_HEALTH_PROBE_TIMEOUT);
+        if let Ok(body) = request_ssr_with_timeout(port, "/__solarix/health", probe_timeout)
             && let Ok(value) = serde_json::from_str::<serde_json::Value>(&body)
             && value.get("status").and_then(|v| v.as_str()) == Some("ok")
             && value.get("generation").and_then(|v| v.as_u64()) == Some(generation)
@@ -2810,13 +2798,19 @@ fn wait_for_ssr_health(
             return Ok(());
         }
         if attempt + 1 < attempts {
-            thread::sleep(delay);
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            thread::sleep(delay.min(remaining));
         }
     }
     Err(DevError::Diagnostics(vec![DiagnosticMessage::new(
         "ssr",
         "E-SSR-HEALTH",
-        format!("native SSR child did not become healthy after {attempts} attempts"),
+        format!(
+            "native SSR child did not become healthy within 5 seconds ({attempts} attempts maximum)"
+        ),
         generation,
     )]))
 }
@@ -3299,11 +3293,17 @@ fn classify_changes(
 }
 
 fn handle_connection(mut stream: TcpStream, state: Arc<Mutex<SupervisorState>>) {
-    let mut buffer = [0u8; 16 * 1024];
-    let Ok(size) = stream.read(&mut buffer) else {
-        return;
+    let request = match read_http_request_head(&mut stream) {
+        Ok(request) => request,
+        Err(_) => {
+            let _ = stream.write_all(&http_response(
+                "400 Bad Request",
+                "text/plain",
+                b"incomplete or invalid HTTP request head",
+            ));
+            return;
+        }
     };
-    let request = String::from_utf8_lossy(&buffer[..size]);
     let line = request.lines().next().unwrap_or("");
     if line.split_whitespace().next() != Some("GET") {
         let _ = stream.write_all(&http_response(
@@ -3355,6 +3355,8 @@ fn handle_connection(mut stream: TcpStream, state: Arc<Mutex<SupervisorState>>) 
         if websocket_handshake(&mut stream, key).is_err() {
             return;
         }
+        // The request-head read timeout must not expire idle WebSocket reads.
+        let _ = stream.set_read_timeout(None);
         let Ok(client_stream) = stream.try_clone() else {
             return;
         };
@@ -4273,6 +4275,7 @@ mod tests {
         let root = temp_dir("scaffold-warnings");
         scaffold_at(&root, false).expect("scaffold");
         let source = fs::read_to_string(root.join("src/app.rsx")).expect("read app.rsx");
+        let mut marker_lists = Vec::new();
         for target in [Target::Client, Target::Ssr] {
             let artifact = compile_artifact(&source, "src/app.rsx", target)
                 .unwrap_or_else(|diagnostics| panic!("{target:?} failed: {diagnostics:?}"));
@@ -4285,7 +4288,12 @@ mod tests {
                 artifact.code.contains("#[allow(non_snake_case)]"),
                 "{target:?} generated code must allow component-style fn names"
             );
+            marker_lists.push(unique_markers(&artifact.code));
         }
+        assert_eq!(
+            marker_lists[0], marker_lists[1],
+            "scaffold client and SSR templates must share marker IDs"
+        );
         let ssr_bin =
             fs::read_to_string(root.join("src/bin/solarix-ssr.rs")).expect("read ssr bin");
         assert!(
@@ -4305,6 +4313,15 @@ mod tests {
         assert!(
             manifest.contains("[lints.cargo]\nunused_dependencies = \"allow\""),
             "scaffold must silence the false-positive unused-dependency lint for static templates"
+        );
+        assert!(
+            manifest.contains(&format!("version = \"{}\"", env!("CARGO_PKG_VERSION"))),
+            "scaffold package version must match the coordinated release version"
+        );
+        let client_source = fs::read_to_string(root.join("src/client.rs")).expect("read client.rs");
+        assert!(
+            client_source.contains("#[allow(unused_imports)]\nuse solarix::prelude::*;"),
+            "scaffold client must import the prelude while silencing the static-scaffold warning"
         );
         let _ = fs::remove_dir_all(root);
     }
@@ -4756,6 +4773,25 @@ mod tests {
         );
         assert!(path.is_dir(), "target directory must remain untouched");
         let _ = fs::remove_dir_all(root);
+    }
+
+    fn unique_markers(code: &str) -> Vec<String> {
+        let mut markers = Vec::new();
+        let mut rest = code;
+        while let Some(index) = rest.find("solarix:v1:") {
+            rest = &rest[index + "solarix:v1:".len()..];
+            let end = rest
+                .char_indices()
+                .find(|(_, ch)| !ch.is_ascii_alphanumeric())
+                .map(|(index, _)| index)
+                .unwrap_or(rest.len());
+            let marker = format!("solarix:v1:{}", &rest[..end]);
+            if !markers.contains(&marker) {
+                markers.push(marker);
+            }
+            rest = &rest[end..];
+        }
+        markers
     }
 
     fn serve_health_body_once(body: String) -> (u16, thread::JoinHandle<()>) {

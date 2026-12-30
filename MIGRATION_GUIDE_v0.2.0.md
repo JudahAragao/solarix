@@ -12,8 +12,8 @@ The target consumer workflow is:
 
 ```bash
 cargo install solarix-cli --version 0.2.0 --locked
-solarix new minha-app
-cd minha-app
+solarix new my-app
+cd my-app
 cargo run
 ```
 
@@ -114,7 +114,9 @@ The v0.2.0 development workflow is implemented in the six packages at
 `0.2.0`. The repository gates exercise the scaffold, `cargo run`
 startup, SSR/WASM generation, atomic publication, WebSocket protocol,
 diagnostics overlay, root HMR, production exclusion, package/install flow,
-and the `solarix build` production output including browser hydration of the
-static export.
+the `solarix build` production output including browser hydration of the
+static export, and the client-side router gate (route matching, params,
+query, `<Link>`/pushState, `popstate`, scroll, guards, disposal, SSR route
+rendering, hydration parity, and development SPA fallback).
 Consumers who need the released v0.1.0 runtime contract can continue using the
 manual `solarix-c` workflow from the v0.1.0 examples.

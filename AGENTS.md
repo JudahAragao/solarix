@@ -54,6 +54,7 @@ Read the corresponding specification before changing a subsystem:
 | SSR, markers, state, and hydration | `SSR_HYDRATION_SPEC.md` |
 | Scopes, resources, and lifecycle | `MEMORY_LIFECYCLE_SPEC.md` |
 | Development server, watcher, reload, and HMR | `DEV_SERVER_SPEC.md` |
+| Client-side router: routes, params, query, navigation, SSR/hydration, dev fallback | `ROUTER_SPEC.md` |
 
 If a specification is missing, incomplete, or contradictory, identify the gap and record the resolution in the normative documents before implementation. A material public-contract change requires an explicit owner decision; this branch's approved v0.2.0 decisions are recorded in `IMPLEMENTATION_CONTRACT_ADDENDUM.md`.
 
@@ -516,14 +517,20 @@ Before considering v0.2.0 ready, tests must also exist for:
   generation flow;
 - `scripts/verify-v020-browser-e2e.sh` passes with ChromeDriver for real root
   mount, HMR disposal/activation, and HMR event classification;
+- `scripts/verify-v020-production.sh` passes, proving production WASM
+  dependency and development-identifier exclusion;
 - `scripts/verify-v020-release.sh` passes, packaging all six packages and
-  rehearsing publication with `cargo publish --dry-run`;
+  rehearsing publication with `cargo publish --dry-run` for every package
+  whose workspace dependencies are published on crates.io (all six once the
+  `0.2.0` dependency versions exist there);
 - `scripts/verify-v020-build.sh` passes, proving `solarix build` output
   structure, absence of development material, production binary serving, and
   real browser hydration of the prerendered static export;
 - `scripts/verify-v020-router.sh` passes, proving route matching, parameter
-  capture, query string reading, `<Link>` navigation, `popstate`, page
-  replacement disposal, SSR route rendering, and hydration parity;
+  capture, query string reading, `<Link>` navigation with `pushState`,
+  `popstate`, scroll restoration, client guards, page replacement disposal,
+  SSR route rendering, hydration parity, and the development server SPA
+  fallback;
 - HTTP traversal, binary assets, MIME types, complete TOML parsing, WebSocket
   frame limits, protocol errors, and Cargo JSON diagnostic remapping have
   dedicated assertions.

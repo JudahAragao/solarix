@@ -31,17 +31,18 @@ mkdir "$work_root/init-app"
 test -f "$work_root/init-app/index.html"
 test -f "$work_root/init-app/src/app.rsx"
 
-# Publish rehearsal for the packages whose workspace dependencies already exist
-# on crates.io: cargo packages, builds and checks the registry index for each.
-for package in solarix-reactivity solarix-ssr solarix-compiler; do
-    cargo publish --dry-run --locked --allow-dirty --package "$package"
+# Package validation for all six packages.
+for package in solarix-reactivity solarix-ssr solarix-compiler solarix-dom solarix solarix-cli; do
+    cargo package --list --locked --allow-dirty --package "$package" >/dev/null
 done
 
-# shortcut: cargo refuses to package the dependent packages until the workspace
-# versions exist on crates.io; switch these to `cargo publish --dry-run` after
-# the first real publish.
-for package in solarix-dom solarix solarix-cli; do
-    cargo package --list --locked --allow-dirty --package "$package" >/dev/null
+# Publication rehearsal for every package whose workspace dependencies already
+# exist on crates.io: cargo packages, builds and checks the registry index for
+# each. The dependent packages (solarix-dom, solarix, solarix-cli) require the
+# `0.2.0` workspace versions on crates.io, so they join this dry-run loop after
+# the first real publish of the base packages.
+for package in solarix-reactivity solarix-ssr solarix-compiler; do
+    cargo publish --dry-run --locked --allow-dirty --package "$package"
 done
 
 echo "solarix v0.2.0 package/install gate passed"

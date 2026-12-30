@@ -755,6 +755,9 @@ The workflow must provide:
 - full page reload as a reliable fallback;
 - root-scoped hot replacement with deterministic disposal and no automatic state
   preservation;
+- the native client-side router (`ROUTER_SPEC.md`): `<Router>`, `<Route>`,
+  `<Link>`, params, query, navigation, guards, scroll restoration, SSR route
+  rendering, hydration, and SPA fallback;
 - explicit production exclusion for watcher, diagnostics, reload, and HMR.
 
 The workflow must not add a Virtual DOM, keyed reconciliation, implicit state
@@ -839,7 +842,11 @@ unit-test internal modules. It must verify:
 - failed builds preserve the active generation;
 - old root effects, listeners, ranges, callbacks, and handles are disposed;
 - production output does not expose watcher, WebSocket, overlay, or source
-  diagnostics.
+  diagnostics;
+- the router gate covers route matching, `use_params()`, `use_query()`,
+  `<Link>`/pushState navigation, `popstate`, scroll restoration, client guards,
+  page replacement disposal, SSR route rendering, hydration parity, and the
+  development server SPA fallback.
 
 ## 13. Milestones
 
@@ -890,6 +897,8 @@ Dates are intentionally omitted. Milestones are complete only when their exit cr
 - [x] HMR does not claim component, list, signal, memo, prop, or `Children` identity preservation.
 - [x] Failed builds preserve the last known-good application.
 - [x] Development endpoints and diagnostics are excluded from production.
+- [x] Client-side router (`<Router>`, `<Route>`, `<Link>`, params, query, navigation, guards, scroll, SSR/hydration) is implemented and covered by `scripts/verify-v020-router.sh`.
+- [x] Development server and production serving fall back route-like paths to the router.
 - [x] The v0.2.0 release notes and migration guide match the tested behavior.
 
 ## 16. Decisions that must not be silently changed

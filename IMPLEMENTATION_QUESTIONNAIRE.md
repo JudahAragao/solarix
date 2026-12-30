@@ -430,8 +430,12 @@ after all gates pass.
 **Decision:** The application development workflow coordinates `.rsx` client
 and SSR compilation, native server startup, WASM/`wasm-bindgen` asset
 generation, file watching, structured diagnostics, a browser error overlay,
-full reload, and root-scoped hot replacement. `cargo run` is the only
-canonical scaffold entry point after `solarix new` or `solarix init`.
+full reload, and root-scoped hot replacement. It also includes the native
+client-side router (`ROUTER_SPEC.md`): `<Router>`, `<Route>`, `<Link>`,
+`use_params()`, `use_query()`, `navigate()`, optional guards and scroll
+restoration, SSR route rendering, strict hydration, and development/production
+SPA fallback. `cargo run` is the only canonical scaffold entry point after
+`solarix new` or `solarix init`.
 
 ### 9.5 Does v0.2.0 preserve arbitrary application state during HMR?
 
@@ -509,6 +513,17 @@ attributes require `bool`; typed properties use the explicit DOM mapping.
 `dispose` releases resources without removing DOM, and `unmount` also removes
 the exact root node. A successful hydration writes
 `data-solarix-hydrated="solarix:v1"`; a second hydration is rejected.
+
+### 9.16 What router behavior is included in v0.2.0?
+
+**Decision:** The router is specified in `ROUTER_SPEC.md`. Routes match in
+declaration order, parameter capture uses `use_params()`, query strings use
+`use_query()`, navigation uses `<Link>`/`navigate()` with `pushState` and
+`popstate`, page swaps dispose the previous page scope and mount a fresh page,
+guards redirect before mounting, optional scroll restoration is opt-in, and SSR
+renders only the route matching the request path. The client hydrates the
+validated route range. Development and production serving apply SPA fallback
+to route-like paths.
 
 ---
 

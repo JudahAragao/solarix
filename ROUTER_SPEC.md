@@ -112,7 +112,9 @@ keyed reconciliation, and no state preservation between routes.
   the target route. It reads current signal values with `.get()` at that
   instant.
 - The guard cannot contain `.rsx`/JSX; components are mounted, not evaluated
-  as booleans. Redirect targets must be other declared `<Route>` paths.
+  as booleans. Redirect targets should be other declared `<Route>` paths; the
+  runtime re-matches the target, and an undeclared target matches no route and
+  leaves the range empty.
 
 ### 5.2 Hooks: function not reactive vs signal inside an effect
 
@@ -155,7 +157,7 @@ lifecycle the v0.2.0 router does not yet manage simply.
 ### 5.3 Links
 
 ```rust
-<Link href="/about">Sobre</Link>
+<Link href="/about">About</Link>
 <Link href="/post/42">Post 42</Link>
 ```
 
@@ -295,11 +297,16 @@ anchor normally.
 
 The compiler validates:
 - `path` and `href` are static string literals (not expressions).
-- `page` refers to a component/function in scope.
+- `page` is a non-markup expression; Rust name resolution and types are
+  checked by `rustc`.
 - Duplicate `path` values within one `<Router>` are rejected.
 - `*` may only appear as the last `<Route>` child.
-- `scroll` is `bool` (default `false`).
-- `guard` is a function path in scope with signature `fn() -> Option<&'static str>`.
+- `scroll` is `true`, `false`, or a non-markup boolean expression; `rustc`
+  enforces the `bool` type through the typed route table.
+- `guard` is a non-markup function path; `rustc` enforces the
+  `fn() -> Option<&'static str>` signature through the typed route table.
+- Redirect targets are not resolved by the compiler. The runtime re-matches
+  each target; a target that matches no declared route leaves the range empty.
 
 ## 9. Development server
 

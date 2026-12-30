@@ -28,10 +28,11 @@ These documents resolve the operational contracts while preserving the establish
 | `SSR_HYDRATION_SPEC.md` | SSR/client equivalence, markers, hydration, mismatch recovery |
 | `MEMORY_LIFECYCLE_SPEC.md` | Scope tree, resource ownership, teardown |
 | `DEV_SERVER_SPEC.md` | Development server, watcher, diagnostics, reload and HMR |
+| `ROUTER_SPEC.md` | Client-side router: routes, params, query, navigation, SSR/hydration, dev fallback |
 
 Read in that order. MUST/MUST NOT are normative.
 
-These specs do not add fragments, keyed reconciliation, spread props, `rsx!`, streaming SSR, Suspense, routing, global state, or multithreaded execution.
+The v0.1.0 runtime specs do not add fragments, keyed reconciliation, spread props, `rsx!`, streaming SSR, Suspense, global state, or multithreaded execution. The v0.2.0 client-side router is specified in `ROUTER_SPEC.md`.
 
 The v0.2.0 development contract adds one host-only package, `solarix-cli`, and
 a one-package consumer scaffold. It coordinates
@@ -62,8 +63,8 @@ The v0.2.0 development workflow is implemented across the six packages at
 proxy, `solarix-dev/v1` protocol, browser diagnostics, reload, root HMR,
 production-exclusion, and package/install flows are covered by the repository
 gates (`scripts/verify-v020-e2e.sh`, `scripts/verify-v020-browser-e2e.sh`,
-`scripts/verify-v020-production.sh`, `scripts/verify-v020-release.sh`, and
-`scripts/verify-v020-build.sh`).
+`scripts/verify-v020-production.sh`, `scripts/verify-v020-release.sh`,
+`scripts/verify-v020-build.sh`, and `scripts/verify-v020-router.sh`).
 The coordinated `0.2.0` release applies to all six packages. The repository
 gates also include a `cargo publish --dry-run` publication rehearsal.
 
@@ -89,8 +90,8 @@ Create a simple one-package application:
 
 ```bash
 cargo install solarix-cli --version 0.2.0 --locked
-solarix new minha-app
-cd minha-app
+solarix new my-app
+cd my-app
 cargo run
 ```
 

@@ -61,8 +61,9 @@ The repository gates cover:
 - `scripts/verify-v020-production.sh`: production WASM dependency and
   development-identifier exclusion;
 - `scripts/verify-v020-release.sh`: local package validation and install, plus
-  a `cargo publish --dry-run` publication rehearsal for the packages whose
-  workspace dependencies already exist on crates.io;
+  a `cargo publish --dry-run` publication rehearsal for every package whose
+  workspace dependencies exist on crates.io (all six after those dependency
+  versions are published);
 - `scripts/verify-v020-build.sh`: `solarix build` output structure, absence of
   development material in the output, production SSR binary serving (shell,
   assets, MIME types, traversal/source/binary rejection), and a real browser
@@ -70,8 +71,9 @@ The repository gates cover:
   generation attached, listeners interactive);
 - `scripts/verify-v020-router.sh`: route matching (static, `:param`, `*`),
   parameter capture via `use_params()`, query string via `use_query()`,
-  `<Link>` navigation with `pushState`, `popstate` back/forward, page
-  replacement disposal, SSR route rendering, and hydration parity.
+  `<Link>` navigation with `pushState` and no full reload, `popstate`
+  back/forward, scroll restoration, client guards, page replacement disposal,
+  SSR route rendering, hydration parity, and development server SPA fallback.
 
 The `0.2.0` release should be tagged only after CI runs these gates. The real
 `cargo publish` to crates.io stays a manual, sequential step after tagging.
