@@ -20,6 +20,10 @@ use serde::{Deserialize, Serialize};
 use solarix_compiler::{CompileArtifact, Diagnostic, SourceMapEntry, Target, compile_artifact};
 use wasm_bindgen_cli_support::Bindgen;
 
+mod tree;
+
+pub use tree::{compile_tree, CompiledTree, CompiledUnit};
+
 pub const DEV_PROTOCOL: &str = "solarix-dev/v1";
 pub const CONFIG_FILE: &str = "solarix.toml";
 pub const GENERATIONS_DIR: &str = "target/solarix/dev/generations";
@@ -5224,4 +5228,427 @@ mod tests {
         let (headers, _) = response_parts(serve_http("/", &state));
         assert!(headers.starts_with("HTTP/1.1 503"));
     }
+}
+
+// ===== compile_tree tests =====
+
+#[test]
+fn compile_tree_writes_mirrored_modules() {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let root = std::env::temp_dir().join(format!("solarix-cli-compile_tree_modules-{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("temp dir");
+    let src = root.join("src");
+    fs::create_dir_all(&src).expect("src dir");
+    fs::write(
+        src.join("app.rsx"),
+        r#"mod menu;
+use menu::Menu;
+
+pub fn App() -> DomNode {
+    <div><Menu /></div>
+}
+"#,
+    )
+    .expect("write app.rsx");
+    fs::write(
+        src.join("menu.rsx"),
+        r#"mod item;
+
+pub fn Menu() -> DomNode {
+    <nav>{item::name()}</nav>
+}
+"#,
+    )
+    .expect("write menu.rsx");
+    fs::create_dir_all(src.join("menu")).expect("menu dir");
+    fs::write(
+        src.join("menu/item.rsx"),
+        r#"pub fn name() -> &'static str { "item" }
+"#,
+    )
+    .expect("write menu/item.rsx");
+
+    let config = Config {
+        source: PathBuf::from("src/app.rsx"),
+        ..Config::default()
+    };
+
+    let tree = compile_tree(&root, &config, 1).expect("compile tree");
+
+    // Check units
+    assert_eq!(tree.units.len(), 3);
+    assert_eq!(tree.units[0].relative, "src/app.rsx");
+    assert_eq!(tree.units[1].relative, "src/menu.rsx");
+    assert_eq!(tree.units[2].relative, "src/menu/item.rsx");
+
+    // Check client generated files
+    let client_mod = root.join("src/generated/client/mod.rs");
+    let client_menu = root.join("src/generated/client/menu.rs");
+    let client_item = root.join("src/generated/client/menu/item.rs");
+    assert!(client_mod.exists(), "client/mod.rs missing");
+    assert!(client_menu.exists(), "client/menu.rs missing");
+    assert!(client_item.exists(), "client/menu/item.rs missing");
+
+    let client_menu_code = fs::read_to_string(&client_menu).expect("read client/menu.rs");
+    assert!(client_menu_code.contains("pub fn Menu"));
+
+    // Check SSR generated files
+    let ssr_mod = root.join("src/generated/ssr/mod.rs");
+    let ssr_menu = root.join("src/generated/ssr/menu.rs");
+    let ssr_item = root.join("src/generated/ssr/menu/item.rs");
+    assert!(ssr_mod.exists(), "ssr/mod.rs missing");
+    assert!(ssr_menu.exists(), "ssr/menu.rs missing");
+    assert!(ssr_item.exists(), "ssr/menu/item.rs missing");
+
+    let ssr_menu_code = fs::read_to_string(&ssr_menu).expect("read ssr/menu.rs");
+    assert!(ssr_menu_code.contains("pub fn Menu"));
+}
+
+#[test]
+fn compile_tree_collects_and_dedups_styles() {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let root = std::env::temp_dir().join(format!("solarix-cli-compile_tree_styles-{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("temp dir");
+    let src = root.join("src");
+    fs::create_dir_all(&src).expect("src dir");
+    fs::write(src.join("app.css"), ".app { color: red; }\n").expect("app.css");
+    fs::write(src.join("menu.css"), ".menu { color: blue; }\n").expect("menu.css");
+    fs::write(
+        src.join("app.rsx"),
+        r#"css!("app.css");
+mod menu;
+use menu::Menu;
+
+pub fn App() -> DomNode {
+    <div><Menu /></div>
+}
+"#,
+    )
+    .expect("write app.rsx");
+    fs::write(
+        src.join("menu.rsx"),
+        r#"css!("menu.css");
+mod item;
+
+pub fn Menu() -> DomNode {
+    <nav>{item::name()}</nav>
+}
+"#,
+    )
+    .expect("write menu.rsx");
+    fs::create_dir_all(src.join("menu")).expect("menu dir");
+    fs::write(
+        src.join("menu/item.rsx"),
+        r#"pub fn name() -> &'static str { "item" }
+"#,
+    )
+    .expect("write menu/item.rsx");
+
+    let config = Config {
+        source: PathBuf::from("src/app.rsx"),
+        ..Config::default()
+    };
+
+    let tree = compile_tree(&root, &config, 1).expect("compile tree");
+
+    // Styles deduped by key, order = entry first
+    assert_eq!(tree.styles.len(), 2);
+    assert_eq!(tree.styles[0].0, "src/app.css");
+    assert_eq!(tree.styles[1].0, "src/menu.css");
+
+    // Same CSS imported by both -> deduped (only first occurrence kept)
+    static COUNTER2: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id2 = COUNTER2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let root2 = std::env::temp_dir().join(format!("solarix-cli-compile_tree_styles_dedup-{}-{id2}", std::process::id()));
+    let _ = fs::remove_dir_all(&root2);
+    fs::create_dir_all(&root2).expect("temp dir");
+    let src2 = root2.join("src");
+    fs::create_dir_all(&src2).expect("src dir");
+    fs::write(src2.join("shared.css"), ".shared { color: green; }\n").expect("shared.css");
+    fs::write(
+        src2.join("app.rsx"),
+        r#"css!("shared.css");
+mod menu;
+use menu::Menu;
+
+pub fn App() -> DomNode {
+    <div><Menu /></div>
+}
+"#,
+    )
+    .expect("write app.rsx");
+    fs::write(
+        src2.join("menu.rsx"),
+        r#"css!("shared.css");
+pub fn Menu() -> DomNode {
+    <nav>Menu</nav>
+}
+"#,
+    )
+    .expect("write menu.rsx");
+
+    let config2 = Config {
+        source: PathBuf::from("src/app.rsx"),
+        ..Config::default()
+    };
+
+    let tree2 = compile_tree(&root2, &config2, 1).expect("compile tree");
+
+    // Only one entry for shared.css (from app.rsx, the entry)
+    assert_eq!(tree2.styles.len(), 1);
+    assert_eq!(tree2.styles[0].0, "src/shared.css");
+}
+
+#[test]
+fn compile_tree_writes_styles_rs() {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let root = std::env::temp_dir().join(format!("solarix-cli-compile_tree_styles_rs-{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("temp dir");
+    let src = root.join("src");
+    fs::create_dir_all(&src).expect("src dir");
+    fs::write(src.join("app.css"), ".app { color: red; }\n").expect("app.css");
+    fs::write(
+        src.join("app.rsx"),
+        r#"css!("app.css");
+
+pub fn App() -> DomNode {
+    <div>Hello</div>
+}
+"#,
+    )
+    .expect("write app.rsx");
+
+    let config = Config {
+        source: PathBuf::from("src/app.rsx"),
+        ..Config::default()
+    };
+
+    let _tree = compile_tree(&root, &config, 1).expect("compile tree");
+
+    let styles_rs = root.join("src/generated/styles.rs");
+    assert!(styles_rs.exists(), "styles.rs missing");
+
+    let content = fs::read_to_string(&styles_rs).expect("read styles.rs");
+    assert!(content.contains("pub static SOLARIX_STYLES"));
+    assert!(content.contains("src/app.css"));
+    assert!(content.contains(".app { color: red; }"));
+}
+
+#[test]
+fn compile_tree_missing_sibling_module_diagnoses() {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let root = std::env::temp_dir().join(format!("solarix-cli-compile_tree_missing-{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("temp dir");
+    let src = root.join("src");
+    fs::create_dir_all(&src).expect("src dir");
+    fs::write(
+        src.join("app.rsx"),
+        r#"mod util;
+
+pub fn App() -> DomNode {
+    <div>Hello</div>
+}
+"#,
+    )
+    .expect("write app.rsx");
+    // Note: no src/util.rsx
+
+    let config = Config {
+        source: PathBuf::from("src/app.rsx"),
+        ..Config::default()
+    };
+
+    let err = compile_tree(&root, &config, 1).unwrap_err();
+    let text = err.to_string();
+    assert!(text.contains("E-MOD-SOURCE"), "error: {text}");
+    assert!(text.contains("src/util.rsx"), "error: {text}");
+    assert!(text.contains("src/app.rsx"), "error: {text}");
+}
+
+#[test]
+fn compile_tree_directory_form_supported() {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let root = std::env::temp_dir().join(format!("solarix-cli-compile_tree_dir_form-{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("temp dir");
+    let src = root.join("src");
+    fs::create_dir_all(&src).expect("src dir");
+    fs::write(
+        src.join("app.rsx"),
+        r#"mod nav;
+use nav::Nav;
+
+pub fn App() -> DomNode {
+    <div><Nav /></div>
+}
+"#,
+    )
+    .expect("write app.rsx");
+    fs::create_dir_all(src.join("nav")).expect("nav dir");
+    fs::write(
+        src.join("nav/mod.rsx"),
+        r#"pub fn Nav() -> DomNode {
+    <nav>Navigation</nav>
+}
+"#,
+    )
+    .expect("write nav/mod.rsx");
+
+    let config = Config {
+        source: PathBuf::from("src/app.rsx"),
+        ..Config::default()
+    };
+
+    let tree = compile_tree(&root, &config, 1).expect("compile tree");
+
+    assert_eq!(tree.units.len(), 2);
+    assert_eq!(tree.units[1].relative, "src/nav/mod.rsx");
+
+    let client_nav = root.join("src/generated/client/nav/mod.rs");
+    assert!(client_nav.exists(), "client/nav/mod.rs missing");
+    let ssr_nav = root.join("src/generated/ssr/nav/mod.rs");
+    assert!(ssr_nav.exists(), "ssr/nav/mod.rs missing");
+}
+
+#[test]
+fn compile_tree_is_deterministic() {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let root = std::env::temp_dir().join(format!("solarix-cli-compile_tree_deterministic-{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("temp dir");
+    let src = root.join("src");
+    fs::create_dir_all(&src).expect("src dir");
+    fs::write(
+        src.join("app.rsx"),
+        r#"mod menu;
+use menu::Menu;
+
+pub fn App() -> DomNode {
+    <div><Menu /></div>
+}
+"#,
+    )
+    .expect("write app.rsx");
+    fs::write(
+        src.join("menu.rsx"),
+        r#"pub fn Menu() -> DomNode {
+    <nav>Menu</nav>
+}
+"#,
+    )
+    .expect("write menu.rsx");
+
+    let config = Config {
+        source: PathBuf::from("src/app.rsx"),
+        ..Config::default()
+    };
+
+    let tree1 = compile_tree(&root, &config, 1).expect("first compile");
+    let tree2 = compile_tree(&root, &config, 2).expect("second compile");
+
+    // Compare generated files byte-for-byte
+    let client1 = fs::read_to_string(root.join("src/generated/client/mod.rs")).expect("client1");
+    let client2 = fs::read_to_string(root.join("src/generated/client/mod.rs")).expect("client2");
+    assert_eq!(client1, client2);
+
+    let menu1 = fs::read_to_string(root.join("src/generated/client/menu.rs")).expect("menu1");
+    let menu2 = fs::read_to_string(root.join("src/generated/client/menu.rs")).expect("menu2");
+    assert_eq!(menu1, menu2);
+
+    // Styles identical
+    assert_eq!(tree1.styles, tree2.styles);
+}
+
+#[test]
+fn compile_tree_removes_stale_outputs() {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let root = std::env::temp_dir().join(format!("solarix-cli-compile_tree_stale-{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("temp dir");
+    let src = root.join("src");
+    fs::create_dir_all(&src).expect("src dir");
+    fs::write(
+        src.join("app.rsx"),
+        r#"mod menu;
+use menu::Menu;
+
+pub fn App() -> DomNode {
+    <div><Menu /></div>
+}
+"#,
+    )
+    .expect("write app.rsx");
+    fs::write(
+        src.join("menu.rsx"),
+        r#"pub fn Menu() -> DomNode {
+    <nav>Menu</nav>
+}
+"#,
+    )
+    .expect("write menu.rsx");
+
+    let config = Config {
+        source: PathBuf::from("src/app.rsx"),
+        ..Config::default()
+    };
+
+    let _tree1 = compile_tree(&root, &config, 1).expect("first compile");
+
+    // Remove menu.rsx
+    fs::remove_file(src.join("menu.rsx")).expect("remove menu.rsx");
+    fs::write(
+        src.join("app.rsx"),
+        r#"pub fn App() -> DomNode {
+    <div>Hello</div>
+}
+"#,
+    )
+    .expect("rewrite app.rsx without menu");
+
+    let _tree2 = compile_tree(&root, &config, 2).expect("second compile");
+
+    // Stale outputs should be gone
+    assert!(!root.join("src/generated/client/menu.rs").exists(), "stale client/menu.rs should be removed");
+    assert!(!root.join("src/generated/ssr/menu.rs").exists(), "stale ssr/menu.rs should be removed");
+}
+
+#[test]
+fn compile_tree_entry_always_mod_rs() {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let root = std::env::temp_dir().join(format!("solarix-cli-compile_tree_entry_mod_rs-{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("temp dir");
+    let src = root.join("src/views");
+    fs::create_dir_all(&src).expect("src dir");
+    fs::write(
+        src.join("app.rsx"),
+        r#"pub fn App() -> DomNode {
+    <div>Hello</div>
+}
+"#,
+    )
+    .expect("write app.rsx");
+
+    let config = Config {
+        source: PathBuf::from("src/views/app.rsx"),
+        ..Config::default()
+    };
+
+    let _tree = compile_tree(&root, &config, 1).expect("compile tree");
+
+    // Entry should be at generated/client/mod.rs
+    assert!(root.join("src/generated/client/mod.rs").exists(), "client/mod.rs missing");
+    assert!(root.join("src/generated/ssr/mod.rs").exists(), "ssr/mod.rs missing");
 }
