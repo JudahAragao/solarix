@@ -27,8 +27,8 @@ for attempt in $(seq 1 120); do
     fi
     sleep 0.25
 done
-test -f src/generated/app_client.rs
-test -f src/generated/app_ssr.rs
+test -f src/generated/client/mod.rs
+test -f src/generated/ssr/mod.rs
 kill "$server_pid" 2>/dev/null || true
 wait "$server_pid" 2>/dev/null || true
 server_pid=""

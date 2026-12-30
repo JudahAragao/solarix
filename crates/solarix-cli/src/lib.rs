@@ -1428,7 +1428,8 @@ use wasm_bindgen::prelude::*;
 #[allow(unused_imports)]
 use solarix::prelude::*;
 
-include!("generated/app_client.rs");
+include!("generated/client/mod.rs");
+include!("generated/styles.rs");
 
 const SOLARIX_CLIENT_GENERATION: &str = "one";
 
@@ -1446,6 +1447,7 @@ fn root_container(root_id: &str) -> Result<web_sys::Element, JsValue> {
 #[wasm_bindgen]
 pub fn mount(root_id: &str) -> Result<(), JsValue> {
     unmount()?;
+    solarix::dom::inject_styles(SOLARIX_STYLES)?;
     let container = root_container(root_id)?;
     while let Some(child) = container.first_child() {
         container
@@ -1467,6 +1469,7 @@ pub fn mount(root_id: &str) -> Result<(), JsValue> {
 #[wasm_bindgen]
 pub fn hydrate(root_id: &str) -> Result<(), JsValue> {
     dispose()?;
+    solarix::dom::inject_styles(SOLARIX_STYLES)?;
     let container = root_container(root_id)?;
     container
         .set_attribute("data-solarix-client-generation", SOLARIX_CLIENT_GENERATION)
@@ -1504,7 +1507,7 @@ pub fn unmount() -> Result<(), JsValue> {
         (
             "src/bin/solarix-ssr.rs",
             format!(
-                "#[allow(unused_imports)]\nuse solarix::prelude::*;\ninclude!(\"../generated/app_ssr.rs\");\nfn render_path(path: &str) -> String {{\n    solarix_ssr::with_router_path(path, || solarix_ssr::into_html(App()))\n}}\nfn main() {{\n    if let Err(error) = {name}::server::serve_route(render_path) {{\n        eprintln!(\"solarix SSR: {{error}}\");\n        std::process::exit(1);\n    }}\n}}\n"
+                "#[allow(unused_imports)]\nuse solarix::prelude::*;\ninclude!(\"../generated/ssr/mod.rs\");\nfn render_path(path: &str) -> String {{\n    solarix_ssr::with_router_path(path, || solarix_ssr::into_html(App()))\n}}\nfn main() {{\n    if let Err(error) = {name}::server::serve_route(render_path) {{\n        eprintln!(\"solarix SSR: {{error}}\");\n        std::process::exit(1);\n    }}\n}}\n"
             ),
         ),
         ("src/generated/.gitkeep", String::new()),
@@ -1575,8 +1578,8 @@ fn build_generation(
     client_changed: bool,
     ssr_changed: bool,
 ) -> Result<Generation, DevError> {
-    let client_path = root.join("src/generated/app_client.rs");
-    let ssr_path = root.join("src/generated/app_ssr.rs");
+    let client_path = root.join("src/generated/client/mod.rs");
+    let ssr_path = root.join("src/generated/ssr/mod.rs");
     let previous_client = fs::read(&client_path).ok();
     let previous_ssr = fs::read(&ssr_path).ok();
     let temp_root = root
@@ -2928,19 +2931,24 @@ fn read_http_request_head(stream: &mut TcpStream) -> Result<String, std::io::Err
 
 fn watch_loop(root: PathBuf, config: Config, state: Arc<Mutex<SupervisorState>>) {
     let initial_snapshot = snapshot_inputs(&root);
-    let initial_id = allocate_generation(&state);
-    run_watched_build(
-        &root,
-        &config,
-        &state,
-        initial_id,
-        true,
-        true,
-        Vec::new(),
-        &initial_snapshot,
-        true,
-    );
-    let mut known = initial_snapshot;
+    let mut known = initial_snapshot.clone();
+    // If there's already an active generation (from main thread initial build),
+    // skip the watcher's initial build to avoid replacing it.
+    let has_active = state.lock().map(|g| g.active.is_some()).unwrap_or(false);
+    if !has_active {
+        let initial_id = allocate_generation(&state);
+        run_watched_build(
+            &root,
+            &config,
+            &state,
+            initial_id,
+            true,
+            true,
+            Vec::new(),
+            &initial_snapshot,
+            true,
+        );
+    }
     loop {
         if stop_requested(&state) {
             return;
