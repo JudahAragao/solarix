@@ -205,20 +205,22 @@ if [[ -n "$driver" ]]; then
     static_port="${SOLARIX_ROUTER_STATIC_PORT:-39242}"
     driver_port="${SOLARIX_ROUTER_DRIVER_PORT:-9517}"
 
-    (
-        cd "$build"
-        exec python3 -m http.server "$static_port" --bind 127.0.0.1
-    ) >"$work_root/static.log" 2>&1 &
+    # Serve the SSR build output with the production binary: the ssr-mode
+    # shell keeps __SOLARIX_SSR_CONTENT__ unresolved by design and only
+    # solarix-ssr fills it per request, so a plain static file server would
+    # deliver the raw placeholder and hydration could never attach.
+    PORT=$static_port "$build/solarix-ssr" >"$work_root/static.log" 2>&1 &
     browser_pid=$!
 
     "$driver" --port="$driver_port" >"$work_root/driver.log" 2>&1 &
     driver_pid=$!
 
-    # Wait for static server and chromedriver.
-    deadline=$((SECONDS + 15))
+    # Wait for SSR server and chromedriver.
+    deadline=$((SECONDS + 20))
     until curl --silent --fail "http://127.0.0.1:$static_port/" >/dev/null 2>&1; do
         if (( SECONDS >= deadline )); then
-            echo "static server did not become ready" >&2
+            echo "SSR server for browser test did not become ready" >&2
+            cat "$work_root/static.log" >&2
             exit 1
         fi
         sleep 0.25
