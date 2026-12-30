@@ -1560,6 +1560,23 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), DevError> {
     Ok(())
 }
 
+fn debug_binary_path(root: &Path, name: &str) -> PathBuf {
+    let target_dir = match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(value) => {
+            let path = PathBuf::from(value);
+            if path.is_absolute() {
+                path
+            } else {
+                root.join(path)
+            }
+        }
+        None => root.join("target"),
+    };
+    target_dir
+        .join("debug")
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
 fn package_name(root: &Path) -> String {
     root.file_name()
         .and_then(|x| x.to_str())
@@ -2247,12 +2264,15 @@ pub fn run_ssr_server(render: fn(&str) -> String) -> Result<(), DevError> {
             eprintln!("solarix ssr: generation {generation} accept error on port {port}");
             continue;
         };
-        let mut buffer = [0u8; 8192];
-        let Ok(size) = stream.read(&mut buffer) else {
-            eprintln!("solarix ssr: generation {generation} connection read error on port {port}");
-            continue;
+        let request = match read_http_request_head(&mut stream) {
+            Ok(request) => request,
+            Err(_) => {
+                eprintln!(
+                    "solarix ssr: generation {generation} connection read error on port {port}"
+                );
+                continue;
+            }
         };
-        let request = String::from_utf8_lossy(&buffer[..size]);
         let path = request
             .lines()
             .next()
@@ -2637,8 +2657,8 @@ fn render_html(
             .port()
     };
     let shutdown_token = format!("{token}:{generation}");
-    let mut ssr = Command::new("cargo")
-        .args(["run", "--quiet", "--bin", "solarix-ssr"])
+    let ssr_binary = debug_binary_path(root, "solarix-ssr");
+    let mut ssr = Command::new(&ssr_binary)
         .current_dir(root)
         .env("SOLARIX_SSR_PORT", port.to_string())
         .env("SOLARIX_SSR_GENERATION", generation.to_string())
@@ -2650,11 +2670,20 @@ fn render_html(
             DevError::Diagnostics(vec![DiagnosticMessage::new(
                 "ssr",
                 "E-SSR-SPAWN",
-                format!("cannot start native SSR child: {error}"),
+                format!(
+                    "cannot start native SSR child {}: {error}",
+                    ssr_binary.display()
+                ),
                 generation,
             )])
         })?;
-    let health = wait_for_ssr_health(port, generation, 30, Duration::from_millis(166));
+    let health = wait_for_ssr_health(
+        port,
+        generation,
+        30,
+        Duration::from_millis(166),
+        Some(&mut ssr),
+    );
     if let Err(error) = health {
         let _ = ssr.kill();
         let _ = ssr.wait();
@@ -2718,10 +2747,10 @@ fn request_ssr_shutdown(port: u16, token: &str) {
     ) else {
         return;
     };
-    let _ = write!(
-        stream,
+    let request = format!(
         "GET /__solarix/shutdown HTTP/1.1\r\nHost: localhost\r\nX-Solarix-Shutdown-Token: {token}\r\nConnection: close\r\n\r\n"
     );
+    let _ = stream.write_all(request.as_bytes());
 }
 
 fn request_ssr(port: u16, path: &str) -> Result<String, DevError> {
@@ -2733,11 +2762,10 @@ fn request_ssr(port: u16, path: &str) -> Result<String, DevError> {
     stream
         .set_read_timeout(Some(Duration::from_millis(250)))
         .map_err(|error| DevError::Message(format!("cannot configure SSR socket: {error}")))?;
-    write!(
-        stream,
-        "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
-    )
-    .map_err(|error| DevError::Message(format!("cannot request SSR child: {error}")))?;
+    let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|error| DevError::Message(format!("cannot request SSR child: {error}")))?;
     let mut bytes = Vec::new();
     if let Err(error) = stream.read_to_end(&mut bytes)
         && (error.kind() != std::io::ErrorKind::ConnectionReset || bytes.is_empty())
@@ -2760,8 +2788,19 @@ fn wait_for_ssr_health(
     generation: u64,
     attempts: u32,
     delay: Duration,
+    mut child: Option<&mut Child>,
 ) -> Result<(), DevError> {
     for attempt in 0..attempts {
+        if let Some(child) = child.as_deref_mut()
+            && let Ok(Some(status)) = child.try_wait()
+        {
+            return Err(DevError::Diagnostics(vec![DiagnosticMessage::new(
+                "ssr",
+                "E-SSR-EXIT",
+                format!("native SSR child exited before becoming healthy: {status}"),
+                generation,
+            )]));
+        }
         if let Ok(body) = request_ssr(port, "/__solarix/health")
             && let Ok(value) = serde_json::from_str::<serde_json::Value>(&body)
             && value.get("status").and_then(|v| v.as_str()) == Some("ok")
@@ -2780,6 +2819,43 @@ fn wait_for_ssr_health(
         format!("native SSR child did not become healthy after {attempts} attempts"),
         generation,
     )]))
+}
+
+const MAX_HTTP_REQUEST_HEAD: usize = 8 * 1024;
+const HTTP_REQUEST_READ_TIMEOUT: Duration = Duration::from_millis(1000);
+
+/// Reads one HTTP request head until the `\r\n\r\n` terminator, bounded to
+/// 8 KiB and a read timeout so a slow or idle client cannot block the
+/// single-threaded SSR child indefinitely.
+fn read_http_request_head(stream: &mut TcpStream) -> Result<String, std::io::Error> {
+    stream.set_read_timeout(Some(HTTP_REQUEST_READ_TIMEOUT))?;
+    let mut bytes = Vec::with_capacity(256);
+    let mut buffer = [0u8; 1024];
+    loop {
+        if bytes.windows(4).any(|window| window == b"\r\n\r\n") {
+            break;
+        }
+        if bytes.len() >= MAX_HTTP_REQUEST_HEAD {
+            return Err(std::io::Error::new(
+                ErrorKind::InvalidData,
+                "HTTP request head exceeds 8 KiB",
+            ));
+        }
+        let read_len = (MAX_HTTP_REQUEST_HEAD - bytes.len()).min(buffer.len());
+        let size = stream.read(&mut buffer[..read_len])?;
+        if size == 0 {
+            return Err(std::io::Error::new(
+                ErrorKind::UnexpectedEof,
+                "connection closed before the HTTP request head completed",
+            ));
+        }
+        bytes.extend_from_slice(&buffer[..size]);
+    }
+    if let Some(position) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
+        bytes.truncate(position + 4);
+    }
+    String::from_utf8(bytes)
+        .map_err(|_| std::io::Error::new(ErrorKind::InvalidData, "HTTP request head is not UTF-8"))
 }
 
 fn watch_loop(root: PathBuf, config: Config, state: Arc<Mutex<SupervisorState>>) {
@@ -4725,14 +4801,14 @@ mod tests {
             let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
             listener.local_addr().expect("local addr").port()
         };
-        let result = wait_for_ssr_health(port, 7, 2, Duration::from_millis(1));
+        let result = wait_for_ssr_health(port, 7, 2, Duration::from_millis(1), None);
         expect_health_error(result, 7);
     }
 
     #[test]
     fn ssr_health_check_rejects_child_with_wrong_generation() {
         let (port, server) = serve_health_body_once(health_body(999, DEV_PROTOCOL));
-        let result = wait_for_ssr_health(port, 7, 2, Duration::from_millis(1));
+        let result = wait_for_ssr_health(port, 7, 2, Duration::from_millis(1), None);
         let _ = server.join();
         expect_health_error(result, 7);
     }
@@ -4740,7 +4816,7 @@ mod tests {
     #[test]
     fn ssr_health_check_rejects_child_with_wrong_protocol() {
         let (port, server) = serve_health_body_once(health_body(7, "solarix-dev/v2"));
-        let result = wait_for_ssr_health(port, 7, 2, Duration::from_millis(1));
+        let result = wait_for_ssr_health(port, 7, 2, Duration::from_millis(1), None);
         let _ = server.join();
         expect_health_error(result, 7);
     }
@@ -4748,9 +4824,111 @@ mod tests {
     #[test]
     fn ssr_health_check_accepts_healthy_child_with_matching_generation() {
         let (port, server) = serve_health_body_once(health_body(7, DEV_PROTOCOL));
-        wait_for_ssr_health(port, 7, 1, Duration::from_millis(1))
+        wait_for_ssr_health(port, 7, 1, Duration::from_millis(1), None)
             .expect("healthy child must be accepted");
         let _ = server.join();
+    }
+
+    #[test]
+    fn ssr_health_check_fails_fast_when_child_exits() {
+        let port = {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
+            listener.local_addr().expect("local addr").port()
+        };
+        let mut child = Command::new("sh")
+            .args(["-c", "exit 7"])
+            .spawn()
+            .expect("spawn exiting child");
+        let started = Instant::now();
+        let result = wait_for_ssr_health(port, 7, 30, Duration::from_millis(10), Some(&mut child));
+        let _ = child.wait();
+        match result {
+            Err(DevError::Diagnostics(items)) => {
+                let item = items
+                    .iter()
+                    .find(|item| item.code == "E-SSR-EXIT")
+                    .unwrap_or_else(|| panic!("missing E-SSR-EXIT in {items:?}"));
+                assert_eq!(item.phase, "ssr");
+                assert_eq!(item.generation, 7);
+            }
+            other => panic!("expected E-SSR-EXIT diagnostic, got {other:?}"),
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "health check must fail fast after the child exits"
+        );
+    }
+
+    #[test]
+    fn read_http_request_head_waits_for_full_head_across_fragments() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
+        let port = listener.local_addr().expect("local addr").port();
+        let writer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("connect");
+            stream
+                .write_all(b"GET /__solarix/shutdown HTTP/1.1\r\nHost: localhost\r\nX-Solarix-Shutdown-Token: ")
+                .expect("write prefix");
+            thread::sleep(Duration::from_millis(50));
+            stream
+                .write_all(b"abc:9\r\nConnection: close\r\n\r\n")
+                .expect("write suffix");
+        });
+        let (mut stream, _) = listener.accept().expect("accept");
+        let request = read_http_request_head(&mut stream).expect("read request");
+        writer.join().expect("writer join");
+        assert!(request.starts_with("GET /__solarix/shutdown HTTP/1.1\r\n"));
+        assert_eq!(header(&request, "X-Solarix-Shutdown-Token"), Some("abc:9"));
+    }
+
+    #[test]
+    fn read_http_request_head_rejects_head_over_limit() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
+        let port = listener.local_addr().expect("local addr").port();
+        let writer = thread::spawn(move || {
+            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("connect");
+            let _ = stream.write_all(&vec![b'a'; MAX_HTTP_REQUEST_HEAD + 16]);
+        });
+        let (mut stream, _) = listener.accept().expect("accept");
+        let result = read_http_request_head(&mut stream);
+        let _ = writer.join();
+        let error = result.expect_err("oversized head must be rejected");
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn request_ssr_sends_the_full_request_head_in_one_write() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
+        let port = listener.local_addr().expect("local addr").port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut buffer = [0u8; 1024];
+            let size = stream.read(&mut buffer).expect("single read");
+            let request = String::from_utf8_lossy(&buffer[..size]).into_owned();
+            assert!(
+                request.starts_with("GET /__solarix/health HTTP/1.1\r\n"),
+                "first read must contain the complete request line, got {request:?}"
+            );
+            assert!(
+                request.ends_with("\r\n\r\n"),
+                "first read must contain the complete request head, got {request:?}"
+            );
+            let body = health_body(7, DEV_PROTOCOL);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+        let body = request_ssr(port, "/__solarix/health").expect("health response");
+        server.join().expect("server join");
+        let value: serde_json::Value = serde_json::from_str(&body).expect("json body");
+        assert_eq!(value.get("status").and_then(|v| v.as_str()), Some("ok"));
+        assert_eq!(value.get("generation").and_then(|v| v.as_u64()), Some(7));
+        assert_eq!(
+            value.get("protocol").and_then(|v| v.as_str()),
+            Some(DEV_PROTOCOL)
+        );
     }
 
     fn process_alive(pid: u32) -> bool {
