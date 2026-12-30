@@ -6,11 +6,13 @@
 //! [`Target::Ssr`]). Rust types, visibility, lifetimes, and ownership remain
 //! the responsibility of `rustc`.
 
+mod directives;
 mod lex;
 mod parser;
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::path::Path;
 
 use lex::{
     block_comment_end, escape_attr, escape_text, event_name, is_boolean_attribute,
@@ -50,6 +52,31 @@ pub struct SourceMapEntry {
 pub struct CompileArtifact {
     pub code: String,
     pub source_map: Vec<SourceMapEntry>,
+    /// Top-level `mod name;` declarations found in the source (order of appearance).
+    pub modules: Vec<ModuleDecl>,
+    /// CSS stylesheets embedded via `css!("path.css")` directives (deduped by key, order of appearance).
+    pub styles: Vec<StyleEntry>,
+}
+
+/// A top-level module declaration (`mod name;` or `pub mod name;`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleDecl {
+    pub name: String,
+    pub line: usize,
+    pub column: usize,
+}
+
+/// A CSS stylesheet entry from a `css!` directive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StyleEntry {
+    /// Project-relative key (forward slashes), used for deduplication and injection.
+    pub key: String,
+    /// Raw CSS content.
+    pub content: String,
+    /// Source line of the directive.
+    pub line: usize,
+    /// Source column of the directive.
+    pub column: usize,
 }
 
 type SourceHint = (Span, String, &'static str);
@@ -198,14 +225,72 @@ fn compile_with_hints(
     }
 }
 
-/// Compiles source and returns the generated Rust together with a deterministic
-/// source map suitable for development diagnostics.
-pub fn compile_artifact(
+/// Compiles source with a base path for `css!` file resolution, returning the
+/// generated Rust together with a deterministic source map, module declarations,
+/// and embedded styles.
+pub fn compile_artifact_at(
     source: &str,
     file: &str,
+    base: Option<&Path>,
     target: Target,
 ) -> Result<CompileArtifact, Vec<Diagnostic>> {
-    let (code, hints) = compile_with_hints(source, file, target)?;
+    // Scan for css! directives and module declarations first
+    let scan = directives::scan_top_level(source, file, base);
+
+    // Propagate diagnostics from scan (syntax errors, position errors)
+    if !scan.diagnostics.is_empty() {
+        return Err(scan.diagnostics);
+    }
+
+    // If there are any css! directives, we need base to read the files
+    if !scan.css_directives.is_empty() && base.is_none() {
+        return Err(vec![Diagnostic::at(
+            file,
+            source,
+            scan.css_directives[0].span,
+            "E-CSS-BASE",
+            "css! requires a base path for file resolution; use compile_artifact_at",
+        )]);
+    }
+
+    // Read CSS files
+    let mut styles = Vec::new();
+    for dir in &scan.css_directives {
+        // Check path escape early
+        if dir.literal.starts_with("..") || dir.literal.starts_with('/') || dir.literal.contains("\\") {
+            return Err(vec![Diagnostic::at(
+                file,
+                source,
+                dir.span,
+                "E-CSS-PATH",
+                format!("css! path must be relative and within project: {}", dir.literal),
+            )]);
+        }
+        let css_path = base.unwrap().join(&dir.literal);
+        let content = std::fs::read_to_string(&css_path).map_err(|_| {
+            vec![Diagnostic::at(
+                file,
+                source,
+                dir.span,
+                "E-CSS-FILE",
+                format!("could not read CSS file: {}", dir.literal),
+            )]
+        })?;
+        styles.push(StyleEntry {
+            key: normalize_css_key(file, &dir.literal),
+            content,
+            line: dir.line,
+            column: dir.column,
+        });
+    }
+
+    // Rewrite css! directives in the source before compiling
+    let rewritten_source = directives::rewrite_css_directives_with_scan(source, file, base, &styles, &scan)?;
+
+    // Compile the rewritten source
+    let (code, hints) = compile_with_hints(&rewritten_source, file, target)?;
+
+    // Build source map (same as before)
     let mut source_map = Vec::new();
     let mut search_from = 0;
     for (span, generated, kind) in hints {
@@ -248,7 +333,51 @@ pub fn compile_artifact(
             entry.kind != "markup",
         )
     });
-    Ok(CompileArtifact { code, source_map })
+
+    // Convert module decls to public type
+    let modules = scan
+        .module_decls
+        .into_iter()
+        .map(|m| ModuleDecl {
+            name: m.name,
+            line: m.line,
+            column: m.column,
+        })
+        .collect();
+
+    // Deduplicate styles by key (keep first occurrence)
+    let mut seen = std::collections::BTreeSet::new();
+    let deduped_styles: Vec<StyleEntry> = styles
+        .into_iter()
+        .filter(|s| seen.insert(s.key.clone()))
+        .collect();
+
+    Ok(CompileArtifact {
+        code,
+        source_map,
+        modules,
+        styles: deduped_styles,
+    })
+}
+
+/// Wrapper for backward compatibility: compiles without base path (no css! allowed).
+pub fn compile_artifact(
+    source: &str,
+    file: &str,
+    target: Target,
+) -> Result<CompileArtifact, Vec<Diagnostic>> {
+    compile_artifact_at(source, file, None, target)
+}
+
+fn normalize_css_key(file: &str, literal: &str) -> String {
+    // file is like "src/app.rsx", literal is like "menu.css"
+    // key should be "src/menu.css" (relative to project root with forward slashes)
+    let key = std::path::Path::new(file)
+        .parent()
+        .unwrap_or(std::path::Path::new(""))
+        .join(literal);
+    // Normalize to forward slashes
+    key.to_string_lossy().replace('\\', "/")
 }
 
 fn line_column(source: &str, offset: usize) -> (usize, usize) {

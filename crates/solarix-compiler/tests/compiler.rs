@@ -1248,3 +1248,144 @@ fn unterminated_diagnostic_codes_are_specific() {
         "E-UNTERMINATED_COMMENT"
     );
 }
+
+// --- css! directive ------------------------------------------------------
+
+use solarix_compiler::compile_artifact_at;
+use std::path::{Path, PathBuf};
+
+fn css_fixture(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "solarix-css-{}-{}",
+        std::process::id(),
+        name
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("fixture dir");
+    for (relative, content) in files {
+        let path = dir.join(relative);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("fixture parent");
+        }
+        std::fs::write(path, content).expect("fixture file");
+    }
+    dir
+}
+
+fn css_code(source: &str, file: &str, base: Option<&Path>) -> Result<String, Vec<solarix_compiler::Diagnostic>> {
+    Ok(compile_artifact_at(source, file, base, Target::Client)?.code)
+}
+
+fn css_styles(
+    source: &str,
+    file: &str,
+    base: Option<&Path>,
+) -> Result<Vec<(String, String)>, Vec<solarix_compiler::Diagnostic>> {
+    Ok(compile_artifact_at(source, file, base, Target::Client)?
+        .styles
+        .into_iter()
+        .map(|entry| (entry.key, entry.content))
+        .collect())
+}
+
+#[test]
+fn css_directive_embeds_stylesheet_and_reports_style() {
+    let dir = css_fixture("embed", &[("app.css", ".menu { display: flex; }\n")]);
+    let source = "css!(\"app.css\");\n\npub fn App() -> DomNode { <div class=\"menu\"></div> }\n";
+    let styles = css_styles(source, "src/app.rsx", Some(&dir)).expect("styles");
+    assert_eq!(styles, vec![("src/app.css".to_owned(), ".menu { display: flex; }\n".to_owned())]);
+    let code = css_code(source, "src/app.rsx", Some(&dir)).expect("code");
+    assert!(!code.contains("css!"), "directive must be rewritten away:\n{code}");
+    assert!(code.contains("pub static __SOLARIX_CSS"), "missing const:\n{code}");
+    assert!(code.contains(".menu { display: flex; }"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn css_directive_missing_file_diagnoses() {
+    let dir = css_fixture("missing", &[]);
+    let errors = compile_artifact_at("css!(\"nope.css\");\n", "src/app.rsx", Some(&dir), Target::Client)
+        .expect_err("missing file must diagnose");
+    assert_eq!(errors[0].code, "E-CSS-FILE");
+    assert_eq!(errors[0].file, "src/app.rsx");
+    assert_eq!(errors[0].line, 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn css_directive_non_string_literal_diagnoses() {
+    let errors = compile_artifact_at("css!(42);\n", "src/app.rsx", None, Target::Client)
+        .expect_err("non-string must diagnose");
+    assert_eq!(errors[0].code, "E-CSS-SYNTAX");
+}
+
+#[test]
+fn css_directive_nested_position_diagnoses() {
+    let errors = compile_artifact_at(
+        "pub fn f() { css!(\"x.css\"); }\n",
+        "src/app.rsx",
+        None,
+        Target::Client,
+    )
+    .expect_err("nested css! must diagnose");
+    assert_eq!(errors[0].code, "E-CSS-POSITION");
+}
+
+#[test]
+fn css_directive_in_string_or_comment_is_ignored() {
+    let source = "// css!(\"a.css\");\nlet s = \"css!(\\\"b.css\\\")\";\n";
+    let styles = css_styles(source, "src/app.rsx", None).expect("no styles");
+    assert!(styles.is_empty());
+    let code = css_code(source, "src/app.rsx", None).expect("code");
+    assert!(code.contains("css!(\"a.css\")"));
+    assert!(code.contains("css!("));
+}
+
+#[test]
+fn css_directive_path_escape_diagnoses() {
+    let dir = css_fixture("escape", &[]);
+    let errors = compile_artifact_at("css!(\"../fora.css\");\n", "src/app.rsx", Some(&dir), Target::Client)
+        .expect_err("escape must diagnose");
+    assert_eq!(errors[0].code, "E-CSS-PATH");
+    let errors = compile_artifact_at("css!(\"/abs.css\");\n", "src/app.rsx", Some(&dir), Target::Client)
+        .expect_err("absolute must diagnose");
+    assert_eq!(errors[0].code, "E-CSS-PATH");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn css_without_base_diagnoses() {
+    let errors = compile_artifact_at("css!(\"a.css\");\n", "src/app.rsx", None, Target::Client)
+        .expect_err("base required");
+    assert_eq!(errors[0].code, "E-CSS-BASE");
+}
+
+#[test]
+fn css_directive_without_semicolon_diagnoses() {
+    let errors = compile_artifact_at("css!(\"a.css\")\n", "src/app.rsx", None, Target::Client)
+        .expect_err("missing semicolon");
+    assert_eq!(errors[0].code, "E-CSS-SYNTAX");
+}
+
+#[test]
+fn css_multiple_directives_single_const_in_source_order() {
+    let dir = css_fixture(
+        "multi",
+        &[("a.css", ".a{}"), ("b.css", ".b{}")],
+    );
+    let source = "css!(\"a.css\");\ncss!(\"b.css\");\n";
+    let styles = css_styles(source, "src/app.rsx", Some(&dir)).expect("styles");
+    assert_eq!(
+        styles,
+        vec![
+            ("src/a.css".to_owned(), ".a{}".to_owned()),
+            ("src/b.css".to_owned(), ".b{}".to_owned()),
+        ]
+    );
+    let code = css_code(source, "src/app.rsx", Some(&dir)).expect("code");
+    assert_eq!(code.matches("pub static __SOLARIX_CSS").count(), 1);
+    let a = code.find(".a{}").expect("a content");
+    let b = code.find(".b{}").expect("b content");
+    assert!(a < b, "entries must keep source order");
+    let _ = std::fs::remove_dir_all(&dir);
+}
