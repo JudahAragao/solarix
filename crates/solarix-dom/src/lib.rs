@@ -2840,3 +2840,92 @@ impl Drop for OwnerGuard {
         });
     }
 }
+
+/// Injects or updates `<style data-solarix-css="key">` elements in the document `<head>`.
+///
+/// For each `(key, css)` pair in `styles` (in order):
+/// - If a `<style data-solarix-css="key">` already exists with the same content, it is adopted (no change).
+/// - If it exists with different content, its text content is updated (HMR case).
+/// - If it doesn't exist, a new `<style>` element is created and appended to `<head>`.
+///
+/// After processing all pairs, any existing `<style data-solarix-css>` elements whose keys
+/// are not in the provided list are removed from the document (pruning stale styles).
+///
+/// Returns `Err` if the document `<head>` cannot be accessed.
+pub fn inject_styles(styles: &[(&str, &str)]) -> Result<(), JsValue> {
+    let doc = document()?;
+    let head = doc
+        .query_selector("head")
+        .map_err(|e| dom_error(format!("failed to query head: {e:?}")))?
+        .ok_or_else(|| dom_error("document has no <head> element"))?;
+
+    // Collect keys from the provided styles for pruning
+    let provided_keys: std::collections::HashSet<&str> = styles.iter().map(|(k, _)| *k).collect();
+
+    // Process each style in order
+    for (key, css) in styles {
+        // Look for existing style with this key
+        let existing = find_style_by_key(&head, key)?;
+
+        match existing {
+            Some(style) => {
+                // Check if content is the same
+                let current_content = style.text_content().unwrap_or_default();
+                if current_content == *css {
+                    // Identical - adopt (no action needed)
+                    continue;
+                }
+                // Different content - update (HMR case)
+                style.set_text_content(Some(css));
+            }
+            None => {
+                // Not found - create new style element
+                let style = doc
+                    .create_element("style")
+                    .map_err(|e| dom_error(format!("failed to create style element: {e:?}")))?;
+                style
+                    .set_attribute("data-solarix-css", key)
+                    .map_err(|e| dom_error(format!("failed to set data-solarix-css: {e:?}")))?;
+                style.set_text_content(Some(css));
+                head.append_child(&style)
+                    .map_err(|e| dom_error(format!("failed to append style to head: {e:?}")))?;
+            }
+        }
+    }
+
+    // Prune stale styles: remove any style[data-solarix-css] whose key is not in provided_keys
+    let mut to_remove = Vec::new();
+    let mut child = head.first_child();
+    while let Some(node) = child {
+        child = node.next_sibling();
+        if let Ok(elem) = node.dyn_into::<Element>() {
+            if elem.tag_name().to_ascii_lowercase() == "style" {
+                if let Some(key) = elem.get_attribute("data-solarix-css") {
+                    if !provided_keys.contains(key.as_str()) {
+                        to_remove.push(elem);
+                    }
+                }
+            }
+        }
+    }
+    for elem in to_remove {
+        let _ = head.remove_child(&elem);
+    }
+
+    Ok(())
+}
+
+fn find_style_by_key(head: &Element, key: &str) -> Result<Option<Element>, JsValue> {
+    let mut child = head.first_child();
+    while let Some(node) = child {
+        child = node.next_sibling();
+        if let Ok(elem) = node.dyn_into::<Element>() {
+            if elem.tag_name().to_ascii_lowercase() == "style" {
+                if elem.get_attribute("data-solarix-css") == Some(key.to_owned()) {
+                    return Ok(Some(elem));
+                }
+            }
+        }
+    }
+    Ok(None)
+}

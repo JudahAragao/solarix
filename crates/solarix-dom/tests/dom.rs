@@ -8,7 +8,7 @@ use solarix_dom::{
     OwnerScope, ScopeDisposed, add_event_listener, add_event_listener_with_options, attach_owner,
     child_scope, clone_template, clone_template_or_throw, commit_range_nodes, component_range,
     diagnose_hydration_template, find_marker, hydrate, hydrate_existing,
-    hydrate_existing_with_template, hydration_full_walk_count, is_hydrated, listen,
+    hydrate_existing_with_template, hydration_full_walk_count, inject_styles, is_hydrated, listen,
     prepare_range_output, range_effect, read_hydration_state, remount_after_hydration_failure,
     resolve_path, validate_hydration_state, validate_hydration_template,
 };
@@ -2233,4 +2233,122 @@ fn scope_drop_without_dispose_runs_cleanups_once() {
         1,
         "cleanup should run exactly once when scope is dropped without dispose"
     );
+}
+
+// ===== inject_styles tests =====
+
+fn get_head() -> Element {
+    let doc = document();
+    doc.query_selector("head")
+        .expect("query head")
+        .expect("document has head")
+}
+
+fn get_styles_in_head(head: &Element) -> Vec<Element> {
+    let mut styles = Vec::new();
+    let mut child = head.first_child();
+    while let Some(node) = child {
+        child = node.next_sibling();
+        if let Ok(elem) = node.dyn_into::<Element>() {
+            if elem.tag_name().to_ascii_lowercase() == "style" {
+                styles.push(elem);
+            }
+        }
+    }
+    styles
+}
+
+fn clear_head_styles() {
+    let head = get_head();
+    let styles = get_styles_in_head(&head);
+    for style in styles {
+        if let Some(key) = style.get_attribute("data-solarix-css") {
+            if !key.is_empty() {
+                let _ = head.remove_child(&style);
+            }
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn inject_styles_creates_tags_in_order() {
+    clear_head_styles();
+    let head = get_head();
+
+    inject_styles(&[
+        ("src/a.css", ".a { color: red; }"),
+        ("src/b.css", ".b { color: blue; }"),
+    ])
+    .expect("inject styles");
+
+    let styles = get_styles_in_head(&head);
+    assert_eq!(styles.len(), 2);
+
+    let first = &styles[0];
+    assert_eq!(first.get_attribute("data-solarix-css"), Some("src/a.css".to_owned()));
+    assert_eq!(first.text_content().as_deref(), Some(".a { color: red; }"));
+
+    let second = &styles[1];
+    assert_eq!(second.get_attribute("data-solarix-css"), Some("src/b.css".to_owned()));
+    assert_eq!(second.text_content().as_deref(), Some(".b { color: blue; }"));
+
+    clear_head_styles();
+}
+
+#[wasm_bindgen_test]
+fn inject_styles_adopts_identical_content() {
+    clear_head_styles();
+    let head = get_head();
+
+    inject_styles(&[("src/a.css", ".a { color: red; }")]).expect("first inject");
+    inject_styles(&[("src/a.css", ".a { color: red; }")]).expect("second inject");
+
+    let styles = get_styles_in_head(&head);
+    assert_eq!(styles.len(), 1, "should not duplicate identical style");
+
+    let style = &styles[0];
+    assert_eq!(style.get_attribute("data-solarix-css"), Some("src/a.css".to_owned()));
+    assert_eq!(style.text_content().as_deref(), Some(".a { color: red; }"));
+
+    clear_head_styles();
+}
+
+#[wasm_bindgen_test]
+fn inject_styles_updates_changed_content() {
+    clear_head_styles();
+    let head = get_head();
+
+    inject_styles(&[("src/a.css", ".a { color: red; }")]).expect("first inject");
+    inject_styles(&[("src/a.css", ".a { color: blue; }")]).expect("second inject with different content");
+
+    let styles = get_styles_in_head(&head);
+    assert_eq!(styles.len(), 1, "should update existing style, not duplicate");
+
+    let style = &styles[0];
+    assert_eq!(style.get_attribute("data-solarix-css"), Some("src/a.css".to_owned()));
+    assert_eq!(style.text_content().as_deref(), Some(".a { color: blue; }"));
+
+    clear_head_styles();
+}
+
+#[wasm_bindgen_test]
+fn inject_styles_prunes_removed_keys() {
+    clear_head_styles();
+    let head = get_head();
+
+    inject_styles(&[
+        ("src/a.css", ".a { color: red; }"),
+        ("src/b.css", ".b { color: blue; }"),
+    ])
+    .expect("inject two styles");
+
+    inject_styles(&[("src/a.css", ".a { color: red; }")]).expect("inject only first");
+
+    let styles = get_styles_in_head(&head);
+    assert_eq!(styles.len(), 1, "should remove style for missing key");
+
+    let style = &styles[0];
+    assert_eq!(style.get_attribute("data-solarix-css"), Some("src/a.css".to_owned()));
+
+    clear_head_styles();
 }
