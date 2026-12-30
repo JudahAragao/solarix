@@ -48,6 +48,7 @@ PY
 
 (
     cd "$app_root"
+    export SOLARIX_WORKSPACE_ROOT="$repo_root"
     cargo run --offline -- --port "$server_port"
 ) >"$work_root/server.log" 2>&1 &
 server_pid=$!
