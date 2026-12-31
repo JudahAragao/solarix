@@ -633,8 +633,11 @@ target/solarix/build/
 ```
 
 The output MUST NOT contain development material: no development bootstrap,
-WebSocket client, overlay, reload/HMR code, development state payload, or
-`solarix-dev/v1` protocol strings. The on-disk `index.html` is the same clean
+WebSocket client, overlay, reload/HMR code, the development lowercase
+`__solarix-state` payload, or `solarix-dev/v1` protocol strings. The compiled
+client may reference the production SSR hydration state script id
+`__SOLARIX_STATE__` so `hydrate` validates explicitly registered state when
+present. The on-disk `index.html` is the same clean
 shell the development server uses; development tokens that exist only in the
 injected development block cause an explicit `E-BUILD-DEV-TOKEN` build error.
 

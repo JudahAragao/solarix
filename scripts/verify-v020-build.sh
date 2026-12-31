@@ -74,7 +74,10 @@ fi
 test -x "$build/solarix-ssr"
 
 assert_no_dev_material() {
-    if grep -rlE 'solarix-dev/v1|__SOLARIX_HMR__|__SOLARIX_RELOAD__|__SOLARIX_GENERATION__|__SOLARIX_STATE__|solarix-dev-overlay|__solarix/manifest|__solarix/ws|new WebSocket' "$build"; then
+    # The production client validates the optional SSR state script whose id is
+    # __SOLARIX_STATE__, so the forbidden development payload is the lowercase
+    # __solarix-state script injected by solarix dev, not that production id.
+    if grep -rlE 'solarix-dev/v1|__SOLARIX_HMR__|__SOLARIX_RELOAD__|__SOLARIX_GENERATION__|__solarix-state|solarix-dev-overlay|__solarix/manifest|__solarix/ws|new WebSocket' "$build"; then
         echo "development material leaked into the build output" >&2
         exit 1
     fi
