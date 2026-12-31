@@ -172,6 +172,13 @@ Every compiler error must be actionable and, whenever possible, include file, li
 
 At minimum, diagnose malformed/unbalanced tags, mismatched closing names, duplicate attributes/props, invalid props, unsupported spreading, children on void elements, unterminated slots, ambiguous `<`, and unsupported expression categories.
 
+### 5.4 v0.2.0 CSS and module directives
+
+- `css!("relative/path.css");` is a top-level `.rsx` item. The path is relative to the `.rsx` file directory, must stay inside the project, and its content is embedded in generated Rust. The artifact reports styles deduplicated by project-relative key in source order. CSS failures use `E-CSS-*` diagnostics with file, line, column, and span.
+- `mod name;` declarations in `.rsx` are reported in source order. The CLI discovers `<dir>/name.rsx` or `<dir>/name/mod.rsx` transitively in depth-first source order, mirrors the module tree under `src/generated/{client,ssr}/`, and reports `E-MOD-SOURCE` when no `.rsx` source exists.
+- `css!` and module discovery do not change markup parsing, ownership, or code generation rules; generated Rust remains ordinary Rust.
+- A template root contains at most one `<Router>`; a second `<Router>` in the same template is `E-ROUTE-MULTIPLE-ROUTERS`.
+
 ## 6. Reactivity and scheduler
 
 ### 6.1 Model
@@ -520,9 +527,10 @@ Before considering v0.2.0 ready, tests must also exist for:
 - `scripts/verify-v020-production.sh` passes, proving production WASM
   dependency and development-identifier exclusion;
 - `scripts/verify-v020-release.sh` passes, packaging all six packages and
-  rehearsing publication with `cargo publish --dry-run` for every package
-  whose workspace dependencies are published on crates.io (all six once the
-  `0.2.0` dependency versions exist there);
+  rehearsing publication with `cargo publish --dry-run` for the three base
+  packages (`solarix-reactivity`, `solarix-ssr`, `solarix-compiler`) plus any
+  dependent package whose `0.2.0` workspace dependencies exist on crates.io
+  (all six once the `0.2.0` versions are published);
 - `scripts/verify-v020-build.sh` passes, proving `solarix build` output
   structure, absence of development material, production binary serving, and
   real browser hydration of the prerendered static export;

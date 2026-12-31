@@ -43,6 +43,22 @@ Remove any inlined development `<style>`/`<script>` block (overlay,
 injected block replaces it. Keep `public/` for static assets only — files
 there are copied verbatim into builds.
 
+## Scaffold version and stale includes
+
+v0.2.0 scaffolds write `.solarix/scaffold-version` and use the multi-file
+generated layout:
+
+- `include!("generated/client/mod.rs")` in `src/client.rs`;
+- `include!("../generated/ssr/mod.rs")` in `src/bin/solarix-ssr.rs`.
+
+Old v0.2.0 drafts and v0.1.0 manual scaffolds used
+`include!("generated/app_client.rs")` and
+`include!("../generated/app_ssr.rs")`. `solarix dev` and `solarix build`
+reject a missing or mismatched `.solarix/scaffold-version` marker or a legacy
+include path with diagnostic `E-SCAFFOLD-STALE`; update the include paths as
+shown above or regenerate the scaffold in a clean directory with `solarix new`
+(or update matching files with `solarix init`).
+
 ## Production builds
 
 ```bash

@@ -1,16 +1,18 @@
 #![cfg(target_arch = "wasm32")]
 
 use std::cell::{Cell, RefCell};
+use std::panic::panic_any;
 use std::rc::Rc;
 
 use solarix_dom::{
     DomNode, EventListenerHandle, EventListenerOptions, HydrationExpectation, MarkerKind,
-    OwnerScope, ScopeDisposed, add_event_listener, add_event_listener_with_options, attach_owner,
-    child_scope, clone_template, clone_template_or_throw, commit_range_nodes, component_range,
-    diagnose_hydration_template, find_marker, hydrate, hydrate_existing,
-    hydrate_existing_with_template, hydration_full_walk_count, inject_styles, is_hydrated, listen,
-    prepare_range_output, range_effect, read_hydration_state, remount_after_hydration_failure,
-    resolve_path, validate_hydration_state, validate_hydration_template,
+    OwnerScope, ScopeDisposeError, ScopeDisposed, add_event_listener,
+    add_event_listener_with_options, attach_owner, child_scope, clone_template,
+    clone_template_or_throw, commit_range_nodes, component_range, diagnose_hydration_template,
+    find_marker, hydrate, hydrate_existing, hydrate_existing_with_template,
+    hydration_full_walk_count, inject_styles, is_hydrated, listen, prepare_range_output,
+    range_effect, read_hydration_state, remount_after_hydration_failure, resolve_path,
+    validate_hydration_state, validate_hydration_template,
 };
 use solarix_reactivity::{create_effect, create_signal};
 use wasm_bindgen::JsCast;
@@ -827,6 +829,65 @@ fn hydration_state_requires_versioned_json_envelope() {
 
     script.set_text_content(Some(r#"{"version":"solarix:v0","values":{}}"#));
     assert!(validate_hydration_state().is_err());
+    document()
+        .body()
+        .expect("body")
+        .remove_child(&script)
+        .expect("remove state");
+}
+
+#[wasm_bindgen_test]
+fn scope_dispose_reports_cleanup_panic_and_runs_remaining_cleanups() {
+    let scope = OwnerScope::new();
+    scope
+        .register_cleanup(|| panic_any("cleanup panic for test"))
+        .expect("register panicking cleanup");
+    let ran = Rc::new(Cell::new(false));
+    let ran_for_cleanup = Rc::clone(&ran);
+    scope
+        .register_cleanup(move || ran_for_cleanup.set(true))
+        .expect("register later cleanup");
+    let result = scope.dispose();
+    assert!(
+        matches!(result, Err(ScopeDisposeError::CleanupPanicked(_))),
+        "cleanup panic must be reported: {result:?}"
+    );
+    assert!(ran.get(), "remaining cleanups must still run");
+    assert!(scope.dispose().is_ok(), "disposal stays idempotent");
+}
+
+#[wasm_bindgen_test]
+fn hydrate_existing_rejects_invalid_state_before_rendering() {
+    let fragment = clone_template("<div><span>server</span></div>").expect("template");
+    let root = fragment.first_child().expect("root");
+    let script = document().create_element("script").expect("script");
+    script
+        .set_attribute("id", "__SOLARIX_STATE__")
+        .expect("script id");
+    script
+        .set_attribute("type", "application/json")
+        .expect("script type");
+    script.set_text_content(Some(r#"{"version":"solarix:v0","values":{}}"#));
+    document()
+        .body()
+        .expect("body")
+        .append_child(&script)
+        .expect("mount state");
+    let rendered = Rc::new(Cell::new(false));
+    let rendered_for_render = Rc::clone(&rendered);
+    let result = hydrate_existing(&root, move || {
+        rendered_for_render.set(true);
+        clone_template_or_throw("<div><span>server</span></div>")
+    });
+    assert!(result.is_err(), "invalid state must block hydration");
+    assert!(
+        !rendered.get(),
+        "render must not run before state validation"
+    );
+    assert!(
+        !is_hydrated(root.as_node()),
+        "failed state validation must not mark the root"
+    );
     document()
         .body()
         .expect("body")

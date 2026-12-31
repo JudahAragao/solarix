@@ -1,7 +1,10 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use solarix_reactivity::{create_effect, create_signal, flush_pending, is_flushing, pending_count};
+use solarix_reactivity::{
+    DEFAULT_FLUSH_BUDGET, create_effect, create_signal, flush_pending, is_flushing, pending_count,
+    set_flush_budget, take_scheduler_error,
+};
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
@@ -83,6 +86,40 @@ async fn write_during_wasm_flush_drains_without_nested_microtask() {
     assert_eq!(second.get(), 1);
     assert_eq!(pending_count(), 0);
     effect.dispose();
+}
+
+#[wasm_bindgen_test(async)]
+async fn wasm_scheduler_reports_cycle_without_panicking() {
+    set_flush_budget(10);
+    let (a, set_a) = create_signal(0);
+    let (b, set_b) = create_signal(0);
+    let (gate, set_gate) = create_signal(false);
+    let gate_for_first = gate.clone();
+    let first = create_effect(move || {
+        if gate_for_first.get() {
+            set_b.set(a.get() + 1);
+        } else {
+            let _ = a.get();
+        }
+    });
+    let gate_for_second = gate.clone();
+    let second = create_effect(move || {
+        if gate_for_second.get() {
+            set_a.set(b.get() + 1);
+        } else {
+            let _ = b.get();
+        }
+    });
+    set_gate.set(true);
+    next_microtask().await;
+    let error = take_scheduler_error().expect("cycle diagnostic must be recorded");
+    assert!(error.contains("reactive cycle detected"), "{error}");
+    assert!(pending_count() > 0, "pending work must remain queued");
+    first.dispose();
+    second.dispose();
+    set_flush_budget(DEFAULT_FLUSH_BUDGET);
+    flush_pending();
+    assert_eq!(pending_count(), 0);
 }
 
 #[wasm_bindgen_test(async)]

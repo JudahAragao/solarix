@@ -56,6 +56,7 @@ struct Runtime {
     queue: VecDeque<Weak<RefCell<EffectInner>>>,
     operations: usize,
     flush_budget: usize,
+    last_diagnostic: Option<String>,
 }
 
 impl Runtime {
@@ -67,6 +68,7 @@ impl Runtime {
             queue: VecDeque::new(),
             operations: 0,
             flush_budget: DEFAULT_FLUSH_BUDGET,
+            last_diagnostic: None,
         }
     }
 }
@@ -636,8 +638,9 @@ fn platform_flush() {
 /// Processes pending effects in FIFO order until the queue is empty.
 ///
 /// Native adapter entry point. Calling it while a flush is already running has
-/// no effect. A flush that exceeds the safety budget panics with a cycle
-/// diagnostic; pending work is not silently dropped.
+/// no effect. A flush that exceeds the safety budget records a cycle
+/// diagnostic (see [`take_scheduler_error`]/[`scheduler_error`]) and returns
+/// with pending work still queued; it never panics or silently drops work.
 pub fn flush_pending() {
     let entered = RUNTIME.with(|runtime| {
         let mut runtime = runtime.borrow_mut();
@@ -670,10 +673,14 @@ pub fn flush_pending() {
             FlushStep::Done => break,
             FlushStep::BudgetExceeded(budget) => {
                 let pending = pending_count();
-                panic!(
+                let diagnostic = format!(
                     "Solarix scheduler: reactive cycle detected: flush exceeded the operation \
                      budget of {budget} runs ({pending} effect entries remain queued)"
                 );
+                RUNTIME.with(|runtime| {
+                    runtime.borrow_mut().last_diagnostic = Some(diagnostic);
+                });
+                break;
             }
             FlushStep::Run(entry) => {
                 let Some(weak) = entry else {
@@ -725,6 +732,16 @@ pub fn batch_depth() -> usize {
     RUNTIME.with(|runtime| runtime.borrow().batch_depth)
 }
 
+/// Returns the last scheduler diagnostic without clearing it.
+pub fn scheduler_error() -> Option<String> {
+    RUNTIME.with(|runtime| runtime.borrow().last_diagnostic.clone())
+}
+
+/// Takes and clears the last scheduler diagnostic, if any.
+pub fn take_scheduler_error() -> Option<String> {
+    RUNTIME.with(|runtime| runtime.borrow_mut().last_diagnostic.take())
+}
+
 /// Sets the maximum number of effect runs allowed in one flush. A value of `0`
 /// means every non-empty flush exceeds the budget. Defaults to
 /// [`DEFAULT_FLUSH_BUDGET`].
@@ -739,10 +756,11 @@ mod wasm_scheduler {
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen(
-        inline_js = "export function __solarix_schedule_microtask(callback) { queueMicrotask(callback); }"
+        inline_js = "export function __solarix_schedule_microtask(callback) { queueMicrotask(callback); }\nexport function __solarix_report_scheduler_error(message) { try { if (typeof globalThis !== 'undefined' && typeof globalThis.__solarix_scheduler_error === 'function') { globalThis.__solarix_scheduler_error(message); } } catch (_) {} if (typeof console !== 'undefined' && console.error) { console.error('Solarix scheduler:', message); } }"
     )]
     extern "C" {
         fn __solarix_schedule_microtask(callback: &Closure<dyn FnMut()>);
+        fn __solarix_report_scheduler_error(message: &str);
     }
 
     struct Scheduler {
@@ -770,6 +788,9 @@ mod wasm_scheduler {
                         cell.borrow_mut().scheduled = false;
                     });
                     crate::flush_pending();
+                    if let Some(message) = crate::take_scheduler_error() {
+                        __solarix_report_scheduler_error(&message);
+                    }
                 }) as Box<dyn FnMut()>))
             });
             Some(Rc::clone(callback))
@@ -1275,27 +1296,20 @@ mod tests {
             }
         });
 
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            set_gate.set(true);
-        }));
-        let message = result
-            .as_ref()
-            .err()
-            .and_then(|payload| {
-                payload.downcast_ref::<String>().cloned().or_else(|| {
-                    payload
-                        .downcast_ref::<&'static str>()
-                        .map(|s| s.to_string())
-                })
-            })
-            .unwrap_or_default();
-        assert!(
-            result.is_err(),
-            "exceeding the budget must abort with a diagnostic"
-        );
+        set_gate.set(true);
+        let message = scheduler_error().expect("budget overflow must record a diagnostic");
         assert!(
             message.contains("reactive cycle detected"),
-            "unexpected panic message: {message}"
+            "unexpected scheduler diagnostic: {message}"
+        );
+        assert!(
+            pending_count() > 0,
+            "pending work must remain queued after a cycle diagnostic"
+        );
+        assert_eq!(
+            take_scheduler_error().as_deref(),
+            Some(message.as_str()),
+            "taking the diagnostic clears it"
         );
 
         // Dispose both effects and restore the budget before leaving.
@@ -1303,6 +1317,7 @@ mod tests {
         second.dispose();
         set_flush_budget(previous_budget);
         flush_pending();
+        assert_eq!(pending_count(), 0);
     }
 
     #[test]

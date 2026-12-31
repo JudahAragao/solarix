@@ -306,4 +306,128 @@ PY
 kill -0 "$server_pid" 2>/dev/null
 stop_server
 
+# Multi-file modules + css!: SSR renders the style in <head>; editing the CSS
+# triggers a new generation and root HMR without a full reload.
+multi_root="$work_root/multi"
+multi_port=$((port + 3))
+SOLARIX_WORKSPACE_ROOT="$repo_root" "$repo_root/target/debug/solarix" new "$multi_root"
+python3 - "$multi_root" <<'PY'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+(root / "src/app.rsx").write_text('''css!("app.css");
+mod menu;
+use menu::{Menu, MenuProps};
+
+#[cfg(target_arch = "wasm32")]
+use solarix_dom::DomNode;
+
+#[cfg(not(target_arch = "wasm32"))]
+type DomNode = String;
+
+pub fn App() -> DomNode {
+    <main><h1>Multi</h1><Menu /></main>
+}
+''')
+(root / "src/menu.rsx").write_text('''css!("menu.css");
+
+#[cfg(target_arch = "wasm32")]
+use solarix_dom::DomNode;
+
+#[cfg(not(target_arch = "wasm32"))]
+type DomNode = String;
+
+pub struct MenuProps {}
+
+pub fn Menu(_props: MenuProps) -> DomNode {
+    <nav class="menu">Menu</nav>
+}
+''')
+(root / "src/app.css").write_text("body { margin: 0; }\n")
+(root / "src/menu.css").write_text(".menu { color: red; }\n")
+PY
+(
+    cd "$multi_root"
+    cargo run --offline -- --port "$multi_port"
+) >"$work_root/multi.log" 2>&1 &
+server_pid=$!
+wait_manifest "$multi_port"
+curl --fail --silent "http://127.0.0.1:$multi_port/" >"$work_root/multi.html"
+grep -q '<style data-solarix-css="src/menu.css">.menu { color: red; }' "$work_root/multi.html"
+grep -q '<style data-solarix-css="src/app.css">body { margin: 0; }' "$work_root/multi.html"
+grep -q '<nav class="menu">Menu</nav>' "$work_root/multi.html"
+
+python3 - "$multi_port" "$multi_root/src/menu.css" <<'PY'
+import base64, json, pathlib, socket, sys, time
+port = int(sys.argv[1])
+css_path = pathlib.Path(sys.argv[2])
+
+def recv_frame(sock, pending):
+    while len(pending) < 2:
+        pending += sock.recv(4096)
+    first, second = pending[:2]
+    pending = pending[2:]
+    length = second & 0x7f
+    if length == 126:
+        while len(pending) < 2:
+            pending += sock.recv(4096)
+        length = int.from_bytes(pending[:2], "big")
+        pending = pending[2:]
+    while len(pending) < length:
+        pending += sock.recv(4096)
+    return pending[:length].decode(), pending[length:]
+
+def read_message(sock, pending, wanted=None, minimum=None, deadline=90):
+    end = time.time() + deadline
+    while time.time() < end:
+        frame, pending = recv_frame(sock, pending)
+        message = json.loads(frame)
+        assert message["protocol"] == "solarix-dev/v1", message
+        if wanted is not None and message["type"] == wanted and message["generation"] >= (minimum or 0):
+            return message, pending
+    raise SystemExit(f"timed out waiting for {wanted} >= {minimum}")
+
+with socket.create_connection(("127.0.0.1", port), timeout=2) as http:
+    http.sendall(b"GET /__solarix/manifest.json HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+    manifest = json.loads(http.recv(1024 * 1024).split(b"\r\n\r\n", 1)[1])
+token = manifest["websocket_token"]
+key = base64.b64encode(b"solarix-css-key").decode()
+sock = socket.create_connection(("127.0.0.1", port), timeout=2)
+sock.settimeout(90)
+sock.sendall((
+    f"GET /__solarix/ws?token={token} HTTP/1.1\r\nHost: localhost\r\n"
+    "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+    f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+).encode())
+response = b""
+while b"\r\n\r\n" not in response:
+    response += sock.recv(4096)
+assert b"101 Switching Protocols" in response
+pending = response.split(b"\r\n\r\n", 1)[1]
+hello, pending = read_message(sock, pending, "hello", 0)
+current, pending = read_message(sock, pending, "build_succeeded", hello["generation"])
+first_generation = current["generation"]
+css_path.write_text(".menu { color: blue; }\n")
+started, pending = read_message(sock, pending, "build_started", first_generation + 1)
+assert "src/menu.css" in started["payload"]["changed_paths"], started
+succeeded, pending = read_message(sock, pending, "build_succeeded", started["generation"])
+assert succeeded["payload"]["client_changed"] is True, succeeded
+assert succeeded["payload"]["ssr_changed"] is False, succeeded
+hmr, pending = read_message(sock, pending, "hmr", succeeded["generation"])
+assert hmr["payload"]["hmr"] is True, hmr
+assert hmr["generation"] > first_generation
+sock.close()
+PY
+
+curl --fail --silent "http://127.0.0.1:$multi_port/" >"$work_root/multi-updated.html"
+grep -q '<style data-solarix-css="src/menu.css">.menu { color: blue; }' "$work_root/multi-updated.html"
+stop_server
+
+# Production build of the multi-file app keeps the style tag in index.html.
+(
+    cd "$multi_root"
+    cargo run --offline -- build >"$work_root/multi-build.log" 2>&1
+)
+grep -q '<style data-solarix-css="src/menu.css">.menu { color: blue; }' "$multi_root/target/solarix/build/index.html"
+grep -q '<style data-solarix-css="src/app.css">body { margin: 0; }' "$multi_root/target/solarix/build/index.html"
+
 echo "solarix v0.2.0 E2E gate passed"

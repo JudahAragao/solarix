@@ -121,7 +121,11 @@ pub(crate) fn scan_top_level(source: &str, file: &str, base: Option<&Path>) -> T
         // At top level (brace_depth == 0): check for css! directive
         if brace_depth == 0 && i + 4 <= len && &source[i..i + 4] == "css!" {
             // Must be whole word: preceded by whitespace/punct, followed by (
-            let prev_ok = i == 0 || !source[i - 1..i].chars().next().unwrap().is_alphanumeric();
+            let prev_ok = i == 0
+                || !source[..i]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|ch| ch.is_alphanumeric());
             let next_ok = i + 4 < len && bytes[i + 4] == b'(';
             if prev_ok && next_ok {
                 if let Some(dir) = parse_css_directive(source, file, i, base) {
@@ -158,7 +162,11 @@ pub(crate) fn scan_top_level(source: &str, file: &str, base: Option<&Path>) -> T
             }
         } else if brace_depth > 0 && i + 4 <= len && &source[i..i + 4] == "css!" {
             // css! inside a block (function body, etc.) - not allowed
-            let prev_ok = i == 0 || !source[i - 1..i].chars().next().unwrap().is_alphanumeric();
+            let prev_ok = i == 0
+                || !source[..i]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|ch| ch.is_alphanumeric());
             let next_ok = i + 4 < len && bytes[i + 4] == b'(';
             if prev_ok && next_ok {
                 let mut j = i + 4;

@@ -1071,6 +1071,9 @@ where
             "hydration root must be an existing element or node",
         ));
     }
+    // SSR_HYDRATION §5 step 1: validate the optional state payload and
+    // protocol version before touching the root or activating any resource.
+    validate_hydration_state()?;
     // Reset ALL stale hydration state so this call starts from a clean
     // slate, even if a previous hydration attempt left state behind (e.g.
     // due to a panic or early return). This prevents test-to-test

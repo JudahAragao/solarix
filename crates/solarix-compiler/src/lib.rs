@@ -253,9 +253,18 @@ pub fn compile_artifact_at(
         )]);
     }
 
-    // Read CSS files
+    // Read CSS files (the earlier check guarantees a base path when needed).
     let mut styles = Vec::new();
     for dir in &scan.css_directives {
+        let base = base.ok_or_else(|| {
+            vec![Diagnostic::at(
+                file,
+                source,
+                dir.span,
+                "E-CSS-BASE",
+                "css! requires a base path for file resolution; use compile_artifact_at",
+            )]
+        })?;
         // Check path escape early
         if dir.literal.starts_with("..")
             || dir.literal.starts_with('/')
@@ -272,7 +281,7 @@ pub fn compile_artifact_at(
                 ),
             )]);
         }
-        let css_path = base.unwrap().join(&dir.literal);
+        let css_path = base.join(&dir.literal);
         let content = std::fs::read_to_string(&css_path).map_err(|_| {
             vec![Diagnostic::at(
                 file,
@@ -1641,6 +1650,16 @@ impl Compiler<'_> {
     }
 
     fn emit_markup(&mut self, node: &Node) -> String {
+        // ROUTER_SPEC §5.1: exactly one Router per application root template.
+        if count_router_components(node) > 1 {
+            self.error(
+                node.span(),
+                "E-ROUTE-MULTIPLE-ROUTERS",
+                "an application root may contain only one `<Router>`; move nested routers into page components",
+            );
+            self.failed = true;
+            return String::new();
+        }
         match self.target {
             Target::Client => self.client_fragment(std::slice::from_ref(node)),
             Target::Ssr => self.ssr_fragment(std::slice::from_ref(node)),
@@ -1664,6 +1683,21 @@ fn last_component_segment(path: &str) -> &str {
 
 fn is_router_component(component: &Component) -> bool {
     last_component_segment(&component.path) == "Router"
+}
+
+fn count_router_components(node: &Node) -> usize {
+    match node {
+        Node::Element(element) => element.children.iter().map(count_router_components).sum(),
+        Node::Component(component) => {
+            let own = usize::from(is_router_component(component));
+            own + component
+                .children
+                .iter()
+                .map(count_router_components)
+                .sum::<usize>()
+        }
+        _ => 0,
+    }
 }
 
 fn is_route_component(component: &Component) -> bool {

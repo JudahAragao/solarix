@@ -12,7 +12,7 @@ Hydratable output must not depend on independently generated random values, inde
 
 ## 3. Escaping and state
 
-Use context-appropriate escaping for text (`&`, `<`, `>`), quoted attributes (`&`, `<`, `>`, `"`, `'`), and JSON script payloads. Escape closing-script sequences safely. Never concatenate untrusted values as raw HTML. The public SSR API accepts child output only through the explicit `TrustedHtml` boundary used by compiler-generated output; plain `String`/`&str` are not raw-HTML inputs.
+Use context-appropriate escaping for text (`&`, `<`, `>`), quoted attributes (`&`, `<`, `>`, `"`, `'`), and JSON script payloads. Escape closing-script sequences safely. Never concatenate untrusted values as raw HTML. The compiler-generated SSR component return value (`String`) is the trusted output boundary: it contains only markup the compiler emitted, with application values escaped through `escape_text`/`escape_attr`. `TrustedHtml` is the explicit boundary for reviewed renderers that emit markup directly; untrusted text must pass through `escape_text`/`escape_attr` before entering either boundary. `Children::from_trusted_html` and `into_html` finalize already-rendered compiler output; they do not escape arbitrary application strings.
 
 Only explicitly registered serializable state is emitted. Registration has a stable key, serializable value, and root/component scope. No automatic serialization of all signals or props. Duplicate keys/unsupported values are errors. The emitted payload is a versioned JSON envelope with `version` and an object-valued `values` member; the client validates script type, JSON syntax, envelope shape, and protocol version before activating hydration.
 
@@ -20,9 +20,11 @@ The public registration API is `StateCollector::register<T: Serialize>(key,
 value)`. Keys are unique within one root and values are emitted in sorted-key
 order. `read_hydration_state` validates the script element and returns a
 `HydrationState`; `HydrationState::get<T: DeserializeOwned>(key)` performs
-typed lookup and returns an explicit missing/type error. `TrustedHtml` is an
-owned boundary constructible only by compiler-generated or reviewed renderer
-code; untrusted text must pass through `escape_text`/`escape_attr` first.
+typed lookup and returns an explicit missing/type error. `hydrate_existing`
+and `hydrate_existing_with_template` both validate the state payload before
+rendering or activating any effect or listener. `TrustedHtml` is an owned
+boundary for compiler-generated or reviewed renderer output; untrusted text
+must pass through `escape_text`/`escape_attr` first.
 
 ## 4. Marker protocol
 

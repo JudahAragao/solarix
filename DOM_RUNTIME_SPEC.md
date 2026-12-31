@@ -89,4 +89,15 @@ adopts an existing root, `dispose` releases resources without removing DOM,
 and `unmount` releases resources and removes the exact root node. Repeated
 `dispose`/`unmount` is idempotent; `mount` and `hydrate` reject an already
 active root. Hydration writes `data-solarix-hydrated="solarix:v1"` only after
-all effects/listeners are activated successfully.
+all effects/listeners are activated successfully, and validates the optional
+state payload/protocol before rendering.
+
+## 11. Stylesheet injection
+
+`inject_styles(styles: &[(&str, &str)])` manages compiler-embedded CSS in the
+document `<head>`. For each `(key, css)` pair in order it adopts an existing
+`<style data-solarix-css="key">` with equal content, updates it when content
+differs (root HMR), or creates it when missing. After processing, it removes
+`<style data-solarix-css>` elements whose key is not present. Generated
+`mount` and `hydrate` call `inject_styles(SOLARIX_STYLES)`; a `.css` change
+uses root HMR and updates styles without a page reload. Failures return `Err`.

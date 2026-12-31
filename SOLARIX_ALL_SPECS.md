@@ -647,6 +647,30 @@ The watcher and development server are not parser extensions. Development
 mode MUST NOT broaden markup entry positions, accept unsupported syntax, or
 turn compiler errors into browser runtime fallbacks.
 
+## 10. v0.2.0 module and CSS directives
+
+At top level of a `.rsx` file, the compiler recognizes two item-level
+pre-passes before normal `.rsx` compilation:
+
+- `css!("relative/path.css");` reads the stylesheet relative to the `.rsx`
+  file directory, embeds it in the generated Rust, and records a `StyleEntry`
+  in `CompileArtifact.styles` keyed by the project-relative path with `/`
+  separators. Duplicate keys keep the first occurrence. Invalid syntax, nested
+  position, missing files, and path escapes fail with `E-CSS-*` diagnostics
+  carrying file, line, column, and span. The `solarix-c` single-file output
+  embeds `pub static __SOLARIX_CSS` entries; the development pipeline injects
+  styles from `SOLARIX_STYLES` instead.
+- Top-level `mod name;` declarations are preserved as Rust and reported in
+  source order in `CompileArtifact.modules`; the CLI resolves them to
+  `<dir>/name.rsx` or `<dir>/name/mod.rsx` transitively in depth-first source
+  order and reports `E-MOD-SOURCE` when no `.rsx` source exists.
+
+CSS and module discovery are not parser extensions: markup entry positions,
+AST rules, slot IDs, and generated Rust determinism are unchanged. The compiler
+rejects a second `<Router>` in the same template root with
+`E-ROUTE-MULTIPLE-ROUTERS`. An artifact carries both the generated code and
+the source map entries used by the development pipeline.
+
 ---
 # Document: COMPONENT_MODEL_SPEC.md
 # Component, Props, and Children Specification
@@ -850,9 +874,12 @@ queued; a subsequent flush repeats the diagnostic until the offending effect is
 disposed. Work must not be silently dropped.
 
 The default budget is `100_000` effect operations. Native `flush_pending()`
-returns after recording the cycle diagnostic and leaves the queue intact;
-WASM reports recoverable construction/scheduler errors through the development
-diagnostic bridge and never recursively flushes.
+returns after recording the cycle diagnostic and leaves the queue intact
+(`scheduler_error()` peeks it; `take_scheduler_error()` clears it); it does not
+panic. WASM reports recoverable construction/scheduler errors through the
+development diagnostic bridge (`globalThis.__solarix_scheduler_error`, shown
+as the `E-SCHEDULER-CYCLE` overlay diagnostic by `solarix dev`, with a
+`console.error` fallback) and never recursively flushes.
 
 ## 5. Batch
 
@@ -975,7 +1002,18 @@ adopts an existing root, `dispose` releases resources without removing DOM,
 and `unmount` releases resources and removes the exact root node. Repeated
 `dispose`/`unmount` is idempotent; `mount` and `hydrate` reject an already
 active root. Hydration writes `data-solarix-hydrated="solarix:v1"` only after
-all effects/listeners are activated successfully.
+all effects/listeners are activated successfully, and validates the optional
+state payload/protocol before rendering.
+
+## 11. Stylesheet injection
+
+`inject_styles(styles: &[(&str, &str)])` manages compiler-embedded CSS in the
+document `<head>`. For each `(key, css)` pair in order it adopts an existing
+`<style data-solarix-css="key">` with equal content, updates it when content
+differs (root HMR), or creates it when missing. After processing, it removes
+`<style data-solarix-css>` elements whose key is not present. Generated
+`mount` and `hydrate` call `inject_styles(SOLARIX_STYLES)`; a `.css` change
+uses root HMR and updates styles without a page reload. Failures return `Err`.
 
 ---
 # Document: DYNAMIC_RANGES_AND_LISTS_SPEC.md
@@ -1087,7 +1125,7 @@ Hydratable output must not depend on independently generated random values, inde
 
 ## 3. Escaping and state
 
-Use context-appropriate escaping for text (`&`, `<`, `>`), quoted attributes (`&`, `<`, `>`, `"`, `'`), and JSON script payloads. Escape closing-script sequences safely. Never concatenate untrusted values as raw HTML. The public SSR API accepts child output only through the explicit `TrustedHtml` boundary used by compiler-generated output; plain `String`/`&str` are not raw-HTML inputs.
+Use context-appropriate escaping for text (`&`, `<`, `>`), quoted attributes (`&`, `<`, `>`, `"`, `'`), and JSON script payloads. Escape closing-script sequences safely. Never concatenate untrusted values as raw HTML. The compiler-generated SSR component return value (`String`) is the trusted output boundary: it contains only markup the compiler emitted, with application values escaped through `escape_text`/`escape_attr`. `TrustedHtml` is the explicit boundary for reviewed renderers that emit markup directly; untrusted text must pass through `escape_text`/`escape_attr` before entering either boundary. `Children::from_trusted_html` and `into_html` finalize already-rendered compiler output; they do not escape arbitrary application strings.
 
 Only explicitly registered serializable state is emitted. Registration has a stable key, serializable value, and root/component scope. No automatic serialization of all signals or props. Duplicate keys/unsupported values are errors. The emitted payload is a versioned JSON envelope with `version` and an object-valued `values` member; the client validates script type, JSON syntax, envelope shape, and protocol version before activating hydration.
 
@@ -1095,9 +1133,11 @@ The public registration API is `StateCollector::register<T: Serialize>(key,
 value)`. Keys are unique within one root and values are emitted in sorted-key
 order. `read_hydration_state` validates the script element and returns a
 `HydrationState`; `HydrationState::get<T: DeserializeOwned>(key)` performs
-typed lookup and returns an explicit missing/type error. `TrustedHtml` is an
-owned boundary constructible only by compiler-generated or reviewed renderer
-code; untrusted text must pass through `escape_text`/`escape_attr` first.
+typed lookup and returns an explicit missing/type error. `hydrate_existing`
+and `hydrate_existing_with_template` both validate the state payload before
+rendering or activating any effect or listener. `TrustedHtml` is an owned
+boundary for compiler-generated or reviewed renderer output; untrusted text
+must pass through `escape_text`/`escape_attr` first.
 
 ## 4. Marker protocol
 
@@ -1391,7 +1431,7 @@ mode = "ssr"
 
 Configuration decisions:
 
-- `app.source` identifies the single v0.2.0 `.rsx` entrypoint;
+- `app.source` identifies the `.rsx` entrypoint and the root of the module tree discovered through top-level `mod name;` declarations (see `IMPLEMENTATION_CONTRACT_ADDENDUM.md` §5.1);
 - `app.root` identifies the DOM element ID used by mount/hydration;
 - `app.ssr = true` enables SSR and strict hydration;
 - `app.ssr = false` enables client-only mounting;
@@ -1407,9 +1447,16 @@ The generated runner accepts equivalent command-line overrides:
 
 ```bash
 cargo run -- --port 8080
+cargo run -- --host 127.0.0.1
 cargo run -- --no-hmr
 cargo run -- --open
 ```
+
+`--host` requires an IP address, `--port` requires a valid port, and unknown
+options fail. `solarix dev` and `solarix build` reject a missing or mismatched
+`.solarix/scaffold-version` marker or legacy `include!("generated/app_client.rs")`
+/ `include!("../generated/app_ssr.rs")` paths with `E-SCAFFOLD-STALE` pointing
+to `MIGRATION_GUIDE_v0.2.0.md`.
 
 ## 6. Development process
 
@@ -1472,6 +1519,12 @@ app_bg.wasm
 manifest.json
 diagnostics.json
 ```
+
+`diagnostics.json` is a JSON object with `protocol` (`solarix-dev/v1`),
+`generation`, a `diagnostics` array (empty for a successful generation), and
+`source_maps` with one versioned source-map entry per compiled `.rsx` unit
+(filled from the compiler artifact). Failed builds report diagnostics through
+the terminal and `build_failed` event without publishing a generation.
 
 The supervisor writes to a temporary generation, validates all stages, and
 renames it into the active generation only after success. A failed stage MUST
@@ -1586,6 +1639,11 @@ The watcher observes:
 - `build.rs`;
 - `solarix.toml`;
 - `public/` files.
+
+It also observes `.css` files referenced by `css!` and `.rsx` modules
+discovered from `app.source`; changing a `.css` file triggers a client-only
+rebuild and root HMR that updates `<style data-solarix-css="key">` elements via
+`inject_styles` without a full reload (see `DOM_RUNTIME_SPEC.md` §11).
 
 It ignores:
 
@@ -1736,11 +1794,12 @@ configuration error is normalized as:
 ```
 
 The compiler adds a source map from generated Rust spans to original `.rsx`
-spans. The existing compiler API remains available; an artifact API or sidecar
-map may be added for development builds. Rust errors are parsed using a
-machine-readable diagnostic format and remapped when the generated span has a
-source entry. Unmapped errors retain the generated file and location and are
-explicitly labeled as generated-code diagnostics.
+spans. Each generation publishes these maps in `diagnostics.json` under
+`source_maps` (per compiled `.rsx` unit, keyed by `source_file`), alongside the
+normalized diagnostics list and protocol/generation envelope. Rust errors are
+parsed using a machine-readable diagnostic format and remapped when the
+generated span has a source entry. Unmapped errors retain the generated file
+and location and are explicitly labeled as generated-code diagnostics.
 
 The browser overlay:
 
@@ -1797,7 +1856,10 @@ full reload.
 Development mode binds to loopback by default. Remote binding requires an
 explicit `allow_remote = true`, prints a warning, validates the request
 origin, and requires a per-process random WebSocket token published in the
-generation manifest consumed by the generated HTML bootstrap.
+generation manifest consumed by the generated HTML bootstrap. For ordinary
+HTTP requests in remote mode, a present `Origin` header must match `Host` and
+`Host` is required; WebSocket upgrades require both `Origin` and `Host` to
+match.
 
 The watcher, WebSocket, overlay, reload, HMR, source diagnostics, and local
 paths are development-only. Production builds exclude them through the
@@ -1868,6 +1930,8 @@ The shipped `solarix-ssr` binary serves HTTP directly:
 
 - port: `SOLARIX_SSR_PORT`, then `PORT`, then `3000`;
 - binds all interfaces (`0.0.0.0`);
+- accepts `GET` requests only and answers other methods with
+  `405 Method Not Allowed`;
 - serves the resolved shell at `/` and `/index.html`, files from the build
   directory with correct MIME types, and `{"status":"ok"}` at
   `/__solarix/health`;
@@ -1914,7 +1978,9 @@ compiler from generating code incompatible with the runtime.
 - `solarix init` initializes an existing application;
 - generated `cargo run` starts the server;
 - invalid configuration keys and values fail clearly;
-- CLI argument overrides work;
+- CLI argument overrides (`--host`, `--port`, `--open`, `--no-hmr`) work;
+- `E-SCAFFOLD-STALE` rejects stale version markers and legacy include paths in
+  `solarix dev` and `solarix build`;
 - watcher debounce, duplicate events, create/modify/rename/delete, ignored
   paths, and clean shutdown work.
 
@@ -1936,9 +2002,10 @@ compiler from generating code incompatible with the runtime.
 - development tokens in `index.html` fail with an actionable diagnostic;
 - `mode = "ssr"` ships the production binary and keeps
   `__SOLARIX_SSR_CONTENT__` for per-request replacement;
-- `mode = "static"` prerenders the document and ships no binary;
-- the production binary serves the shell and assets with correct MIME types
-  and rejects traversal, source files, Cargo manifests, and itself;
+-   `mode = "static"` prerenders the document and ships no binary;
+- the production binary serves the shell and assets with correct MIME types,
+  answers non-GET methods with 405, and rejects traversal, source files, Cargo
+  manifests, and itself;
 - a real browser hydrates the prerendered static document: the client
   generation is attached and the SSR markers remain in the adopted root.
 
@@ -2074,7 +2141,9 @@ mode still validates the token. The token is never printed to the terminal.
 Changes affecting SSR output, the document shell, `app.ssr`, root ID or the
 marker protocol always produce a full reload. A change affecting only client
 artifacts may produce root HMR when `hmr=true`; otherwise it produces a full
-reload. If classification is uncertain, full reload is selected.
+reload. A `.css` change is client-only: the new generation is built, root HMR
+runs `inject_styles`, and the page is not reloaded. If classification is
+uncertain, full reload is selected.
 
 HMR executes `dispose`, `unmount`, load, construct and then activate. No old
 effect, listener, callback, range, root handle or active WASM instance may run
@@ -2094,7 +2163,8 @@ browser versions and fails if any child process remains.
 
 The repository gates are:
 
-- `scripts/verify-v020-e2e.sh` for the host, HTTP, failure-preservation and
+- `scripts/verify-v020-e2e.sh` for the host, HTTP, failure-preservation,
+  multi-file `mod`/`css!` style-in-head generation, `.css` hot update, and
   WebSocket flow;
 - `scripts/verify-v020-browser-e2e.sh` for Chrome mount and root HMR;
 - `scripts/verify-v020-production.sh` for production WASM dependencies and

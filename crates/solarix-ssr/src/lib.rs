@@ -41,6 +41,10 @@ impl TrustedHtml {
     /// Creates an explicitly trusted SSR fragment produced by Solarix's
     /// compiler or another reviewed renderer. Untrusted input must be escaped
     /// with [`escape_text`] or [`escape_attr`] before reaching this boundary.
+    ///
+    /// The generated SSR component return value (`String`) is the compiler's
+    /// trusted output boundary; this constructor is the explicit hand-off for
+    /// reviewed renderers that produce markup directly.
     pub fn from_trusted_string(html: String) -> Self {
         Self(html)
     }
@@ -62,6 +66,10 @@ impl TrustedHtml {
 }
 
 /// Conversion used by generated SSR page wrappers and the SSR entry point.
+///
+/// A `String` returned by a generated SSR component is already-rendered
+/// compiler output and is treated as trusted at this finalization boundary;
+/// application values must be escaped before they enter component output.
 pub trait IntoTrustedHtml {
     fn into_trusted_html(self) -> TrustedHtml;
 }

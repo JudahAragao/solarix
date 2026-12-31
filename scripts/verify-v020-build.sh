@@ -34,9 +34,16 @@ SOLARIX_WORKSPACE_ROOT="$repo_root" "$repo_root/target/debug/solarix" new "$app_
 
 # A listener plus dynamic slots: the SSR output carries hydration markers and
 # the browser can prove the hydrated client is interactive.
-python3 - "$app_root/src/app.rsx" <<'PY'
+python3 - "$app_root/src" <<'PY'
 import pathlib, sys
-pathlib.Path(sys.argv[1]).write_text(r'''#[cfg(target_arch = "wasm32")]
+src = pathlib.Path(sys.argv[1])
+(src / "app.css").write_text(".menu { color: red; }\n")
+(src / "menu.rsx").write_text('''pub struct MenuProps {}\n\npub fn Menu(_props: MenuProps) -> crate::AppRoot {\n    <nav class="menu">Menu</nav>\n}\n''')
+(src / "app.rsx").write_text(r'''css!("app.css");
+mod menu;
+use menu::{Menu, MenuProps};
+
+#[cfg(target_arch = "wasm32")]
 type AppRoot = solarix::DomNode;
 #[cfg(not(target_arch = "wasm32"))]
 type AppRoot = String;
@@ -45,7 +52,7 @@ pub fn App() -> AppRoot {
     let (count, set_count) = create_signal(0);
     let count_text = count.clone();
     let count_range = count.clone();
-    <div><button onClick={move |_| set_count.update(|value| *value += 1)}>Click</button><p>{count_text.get()}</p>{if count_range.get() > 0 { <span>active</span> } else { <span>idle</span> }}</div>
+    <div><Menu /><button onClick={move |_| set_count.update(|value| *value += 1)}>Click</button><p>{count_text.get()}</p>{if count_range.get() > 0 { <span>active</span> } else { <span>idle</span> }}</div>
 }
 ''')
 PY
@@ -75,6 +82,7 @@ assert_no_dev_material() {
 assert_no_dev_material
 grep -q '__SOLARIX_SSR_CONTENT__' "$build/index.html"
 grep -q 'src="/assets/entry.js"' "$build/index.html"
+grep -q '<style data-solarix-css="src/app.css">.menu { color: red; }' "$build/index.html"
 grep -q 'import init, { hydrate } from "./app.js"' "$build/assets/entry.js"
 
 # --- production SSR binary ---
@@ -97,7 +105,10 @@ if grep -q '__SOLARIX_SSR_CONTENT__' "$work_root/page.html"; then
     exit 1
 fi
 grep -q '<!--solarix' "$work_root/page.html"
+grep -q '<style data-solarix-css="src/app.css">.menu { color: red; }' "$work_root/page.html"
+grep -q '>Menu</nav>' "$work_root/page.html"
 curl --silent "http://127.0.0.1:$ssr_port/__solarix/health" | grep -q '"status":"ok"'
+curl --silent -X POST -o /dev/null -w '%{http_code}' "http://127.0.0.1:$ssr_port/" | grep -q '405'
 curl --silent --fail -o /dev/null -w '%{http_code}' "http://127.0.0.1:$ssr_port/assets/entry.js" | grep -q '200'
 curl --silent --fail -o /dev/null -w '%{http_code}' "http://127.0.0.1:$ssr_port/assets/app_bg.wasm" | grep -q '200'
 curl --silent --fail -o /dev/null -w '%{http_code}' "http://127.0.0.1:$ssr_port/favicon.svg" | grep -q '200'
@@ -116,6 +127,7 @@ if [[ -e "$build/solarix-ssr" ]]; then
     exit 1
 fi
 grep -q '<button>Click</button>' "$build/index.html"
+grep -q '<style data-solarix-css="src/app.css">.menu { color: red; }' "$build/index.html"
 grep -q '<!--solarix' "$build/index.html"
 if grep -q '__SOLARIX_SSR_CONTENT__' "$build/index.html"; then
     echo "static shell still contains the content token" >&2
@@ -216,6 +228,36 @@ try:
         timeout=10,
         description="hydrated listener interaction",
     )
+    # mount() and hydrate() must reject an already active root and leave the
+    # hydrated DOM untouched (DOM_RUNTIME_SPEC §10).
+    guards = request("POST", f"/session/{session_id}/execute/async", {
+        "script": """const done = arguments[arguments.length - 1];
+(async () => {
+  try {
+    const mod = await import('/assets/app.js');
+    const before = document.querySelector('#app').innerHTML;
+    let hydrateError = null;
+    try { await mod.hydrate('app'); } catch (error) { hydrateError = String(error); }
+    let mountError = null;
+    try { await mod.mount('app'); } catch (error) { mountError = String(error); }
+    done({
+      hydrateError,
+      mountError,
+      unchanged: document.querySelector('#app').innerHTML === before,
+      hydrated: document.querySelector('#app').dataset.solarixHydrated,
+    });
+  } catch (error) { done({ fatal: String(error) }); }
+})();""",
+        "args": [],
+    })["value"]
+    if guards.get("fatal"):
+        raise SystemExit(f"active-root guard script failed: {guards}")
+    if not guards.get("hydrateError") or "already active" not in guards["hydrateError"]:
+        raise SystemExit(f"hydrate must reject the already active root: {guards}")
+    if not guards.get("mountError") or "already active" not in guards["mountError"]:
+        raise SystemExit(f"mount must reject the already active root: {guards}")
+    if not guards.get("unchanged") or guards.get("hydrated") != "solarix:v1":
+        raise SystemExit(f"rejected calls changed the hydrated root: {guards}")
 finally:
     request("DELETE", f"/session/{session_id}")
 PY

@@ -693,6 +693,10 @@ fn router_compile_errors_are_actionable() {
             "<Router><Route path=\"/\" page={Home}><Route path=\"/a\" page={About} /></Route></Router>",
             "E-ROUTE-NESTED",
         ),
+        (
+            "<main><Router><Route path=\"/\" page={Home} /></Router><Router><Route path=\"/a\" page={About} /></Router></main>",
+            "E-ROUTE-MULTIPLE-ROUTERS",
+        ),
     ];
     for (body, expected_code) in cases {
         let source = format!("pub fn App() -> DomNode {{ {body} }}");

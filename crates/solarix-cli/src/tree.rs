@@ -4,9 +4,9 @@
 //! compiles each for both client and SSR targets, mirrors the module structure
 //! under `src/generated/{client,ssr}/`, and aggregates styles.
 
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use solarix_compiler::{CompileArtifact, Target, compile_artifact_at};
 
@@ -31,13 +31,16 @@ pub struct CompiledTree {
 /// the generated Rust files to `src/generated/{client,ssr}/` mirroring the
 /// source module structure. Also writes `src/generated/styles.rs` with the
 /// aggregated styles for client injection.
+///
+/// All compilation happens in memory first, then the complete output is
+/// staged and swapped into place. A compiler error leaves the previous
+/// generated tree untouched.
 pub fn compile_tree(
     root: &Path,
     config: &Config,
     generation: u64,
 ) -> Result<CompiledTree, DevError> {
     let source_path = root.join(&config.source);
-    let _source_dir = source_path.parent().unwrap_or_else(|| Path::new(""));
 
     // Normalize entry path relative to root
     let entry_relative = config
@@ -47,26 +50,19 @@ pub fn compile_tree(
         .to_string_lossy()
         .replace('\\', "/");
 
-    // Queue for BFS discovery: (source_path, relative_path_from_root, parent_generated_dir)
-    let mut queue = VecDeque::new();
-    queue.push_back((source_path.clone(), entry_relative.clone(), PathBuf::new()));
+    // Stack for depth-first discovery: (source_path, relative_path_from_root)
+    let mut stack = vec![(source_path.clone(), entry_relative.clone())];
 
     let mut visited = HashSet::new();
     let mut units = Vec::new();
     let mut styles = Vec::new();
     let mut style_keys = BTreeSet::new();
+    let mut generated: Vec<(String, String, String)> = Vec::new();
 
-    // Directories to clean before writing
-    let client_gen_dir = root.join("src/generated/client");
-    let ssr_gen_dir = root.join("src/generated/ssr");
+    let source_root = config.source.parent().unwrap_or_else(|| Path::new(""));
+    let source_root_str = source_root.to_string_lossy();
 
-    // Clean and recreate generated directories
-    let _ = fs::remove_dir_all(&client_gen_dir);
-    let _ = fs::remove_dir_all(&ssr_gen_dir);
-    fs::create_dir_all(&client_gen_dir)?;
-    fs::create_dir_all(&ssr_gen_dir)?;
-
-    while let Some((file_path, relative_path, parent_gen_dir)) = queue.pop_front() {
+    while let Some((file_path, relative_path)) = stack.pop() {
         // Skip if already compiled
         if !visited.insert(relative_path.clone()) {
             continue;
@@ -109,8 +105,6 @@ pub fn compile_tree(
         // Entry point always generates mod.rs at the root of generated dir.
         // Directory form (mod.rsx) generates mod.rs in its subdirectory.
         // Other files mirror their relative path with .rs extension, stripped of source root prefix.
-        let source_root = config.source.parent().unwrap_or_else(|| Path::new(""));
-        let source_root_str = source_root.to_string_lossy();
         let rel_from_source_root = relative_path
             .strip_prefix(&*source_root_str)
             .unwrap_or(&relative_path);
@@ -130,30 +124,13 @@ pub fn compile_tree(
             format!("{}.rs", stem)
         };
 
-        let client_gen_path = client_gen_dir.join(&gen_relative);
-        let ssr_gen_path = ssr_gen_dir.join(&gen_relative);
+        generated.push((gen_relative, client.code.clone(), ssr.code.clone()));
 
-        // Ensure parent directories exist
-        if let Some(parent) = client_gen_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        if let Some(parent) = ssr_gen_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-
-        // Write generated files
-        fs::write(&client_gen_path, client.code.as_bytes())?;
-        fs::write(&ssr_gen_path, ssr.code.as_bytes())?;
-
-        // Add to units
-        units.push(CompiledUnit {
-            relative: relative_path.clone(),
-            client,
-            ssr,
-        });
-
-        // Discover module declarations
-        for module_decl in &units.last().unwrap().client.modules {
+        // Discover module declarations in source order, pushing them in
+        // reverse so the first declared module is processed next (depth-first).
+        let modules = client.modules.clone();
+        let mut children = Vec::new();
+        for module_decl in &modules {
             let module_name = &module_decl.name;
             // The entry point file (config.source) does not create a subdirectory.
             // All other .rsx files create a subdirectory named after their stem.
@@ -183,9 +160,7 @@ pub fn compile_tree(
                         .unwrap_or(candidate)
                         .to_string_lossy()
                         .replace('\\', "/");
-                    // Parent generated dir for this module
-                    let module_gen_parent = parent_gen_dir.join(module_name);
-                    queue.push_back((candidate.clone(), candidate_relative, module_gen_parent));
+                    children.push((candidate.clone(), candidate_relative));
                     found = true;
                     break;
                 }
@@ -213,19 +188,101 @@ pub fn compile_tree(
                 }]));
             }
         }
+        for child in children.into_iter().rev() {
+            stack.push(child);
+        }
+
+        units.push(CompiledUnit {
+            relative: relative_path.clone(),
+            client,
+            ssr,
+        });
+    }
+
+    // Stage every generated file before touching the published directories.
+    let generated_root = root.join("src/generated");
+    fs::create_dir_all(&generated_root)?;
+    let pid = std::process::id();
+    let client_tmp = generated_root.join(format!(".client.tmp-{pid}"));
+    let ssr_tmp = generated_root.join(format!(".ssr.tmp-{pid}"));
+    let client_gen = generated_root.join("client");
+    let ssr_gen = generated_root.join("ssr");
+
+    let staged = (|| -> Result<(), DevError> {
+        let _ = fs::remove_dir_all(&client_tmp);
+        let _ = fs::remove_dir_all(&ssr_tmp);
+        fs::create_dir_all(&client_tmp)?;
+        fs::create_dir_all(&ssr_tmp)?;
+        for (gen_relative, client_code, ssr_code) in &generated {
+            let client_gen_path = client_tmp.join(gen_relative);
+            let ssr_gen_path = ssr_tmp.join(gen_relative);
+            if let Some(parent) = client_gen_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            if let Some(parent) = ssr_gen_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(&client_gen_path, client_code.as_bytes())?;
+            fs::write(&ssr_gen_path, ssr_code.as_bytes())?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = staged {
+        let _ = fs::remove_dir_all(&client_tmp);
+        let _ = fs::remove_dir_all(&ssr_tmp);
+        return Err(error);
+    }
+
+    let old_client = generated_root.join(format!(".client.old-{pid}"));
+    let old_ssr = generated_root.join(format!(".ssr.old-{pid}"));
+    let swap = (|| -> Result<(), DevError> {
+        let _ = fs::remove_dir_all(&old_client);
+        let _ = fs::remove_dir_all(&old_ssr);
+        if client_gen.exists() {
+            fs::rename(&client_gen, &old_client)?;
+        }
+        if let Err(error) = fs::rename(&client_tmp, &client_gen) {
+            if old_client.exists() {
+                let _ = fs::rename(&old_client, &client_gen);
+            }
+            return Err(error.into());
+        }
+        if ssr_gen.exists() {
+            fs::rename(&ssr_gen, &old_ssr)?;
+        }
+        if let Err(error) = fs::rename(&ssr_tmp, &ssr_gen) {
+            if old_ssr.exists() {
+                let _ = fs::rename(&old_ssr, &ssr_gen);
+            }
+            let _ = fs::remove_dir_all(&client_gen);
+            if old_client.exists() {
+                let _ = fs::rename(&old_client, &client_gen);
+            }
+            return Err(error.into());
+        }
+        let _ = fs::remove_dir_all(&old_client);
+        let _ = fs::remove_dir_all(&old_ssr);
+        Ok(())
+    })();
+    if let Err(error) = swap {
+        let _ = fs::remove_dir_all(&client_tmp);
+        let _ = fs::remove_dir_all(&ssr_tmp);
+        return Err(error);
     }
 
     // Write styles.rs
-    let _styles_rs_path = root.join("src/generated/styles.rs");
     let styles_entries: Vec<String> = styles
         .iter()
-        .map(|(key, content)| format!("    ({:?}, {:?}),", key, escape_rust_string(content)))
+        .map(|(key, content)| format!("    ({key:?}, {}),", escape_rust_string(content)))
         .collect();
     let styles_rs_content = format!(
         "#[allow(dead_code)]\npub static SOLARIX_STYLES: &[(&str, &str)] = &[\n{}\n];\n",
         styles_entries.join("\n")
     );
-    fs::write(root.join("src/generated/styles.rs"), styles_rs_content)?;
+    crate::atomic_write(
+        &root.join("src/generated/styles.rs"),
+        styles_rs_content.as_bytes(),
+    )?;
 
     Ok(CompiledTree { units, styles })
 }

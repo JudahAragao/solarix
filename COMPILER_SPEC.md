@@ -116,3 +116,27 @@ internally and Unicode columns are reported as scalar-value columns.
 The watcher and development server are not parser extensions. Development
 mode MUST NOT broaden markup entry positions, accept unsupported syntax, or
 turn compiler errors into browser runtime fallbacks.
+
+## 10. v0.2.0 module and CSS directives
+
+At top level of a `.rsx` file, the compiler recognizes two item-level
+pre-passes before normal `.rsx` compilation:
+
+- `css!("relative/path.css");` reads the stylesheet relative to the `.rsx`
+  file directory, embeds it in the generated Rust, and records a `StyleEntry`
+  in `CompileArtifact.styles` keyed by the project-relative path with `/`
+  separators. Duplicate keys keep the first occurrence. Invalid syntax, nested
+  position, missing files, and path escapes fail with `E-CSS-*` diagnostics
+  carrying file, line, column, and span. The `solarix-c` single-file output
+  embeds `pub static __SOLARIX_CSS` entries; the development pipeline injects
+  styles from `SOLARIX_STYLES` instead.
+- Top-level `mod name;` declarations are preserved as Rust and reported in
+  source order in `CompileArtifact.modules`; the CLI resolves them to
+  `<dir>/name.rsx` or `<dir>/name/mod.rsx` transitively in depth-first source
+  order and reports `E-MOD-SOURCE` when no `.rsx` source exists.
+
+CSS and module discovery are not parser extensions: markup entry positions,
+AST rules, slot IDs, and generated Rust determinism are unchanged. The compiler
+rejects a second `<Router>` in the same template root with
+`E-ROUTE-MULTIPLE-ROUTERS`. An artifact carries both the generated code and
+the source map entries used by the development pipeline.

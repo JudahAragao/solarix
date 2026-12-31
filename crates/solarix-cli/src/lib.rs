@@ -578,7 +578,13 @@ fn print_help() {
 
 fn run_dev(args: &mut impl Iterator<Item = String>) -> Result<(), DevError> {
     let root = std::env::current_dir()?;
-    let mut config = Config::load(&root)?;
+    run_dev_in(&root, args)
+}
+
+fn apply_dev_options(
+    config: &mut Config,
+    args: &mut impl Iterator<Item = String>,
+) -> Result<(), DevError> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--host" => {
@@ -602,6 +608,14 @@ fn run_dev(args: &mut impl Iterator<Item = String>) -> Result<(), DevError> {
             other => return Err(DevError::Message(format!("unknown dev option `{other}`"))),
         }
     }
+    Ok(())
+}
+
+fn run_dev_in(root: &Path, args: &mut impl Iterator<Item = String>) -> Result<(), DevError> {
+    let root = root.to_path_buf();
+    let mut config = Config::load(&root)?;
+    check_scaffold_current(&root)?;
+    apply_dev_options(&mut config, args)?;
     validate_config(&config, None).map_err(DevError::Diagnostics)?;
     TERMINATE_REQUESTED.store(false, Ordering::SeqCst);
     install_signal_handlers();
@@ -725,6 +739,7 @@ fn run_build_in(root_path: &Path, args: &mut impl Iterator<Item = String>) -> Re
     }
     let root = root_path.to_path_buf();
     let config = Config::load(&root)?;
+    check_scaffold_current(&root)?;
     let mode = config.build_mode;
     if mode == BuildMode::Ssr && !config.ssr {
         return Err(DevError::Diagnostics(vec![DiagnosticMessage::new(
@@ -819,7 +834,7 @@ fn run_build_in(root_path: &Path, args: &mut impl Iterator<Item = String>) -> Re
     let styles_entries: Vec<String> = tree
         .styles
         .iter()
-        .map(|(key, content)| format!("    ({:?}, {:?}),", key, escape_rust_string(content)))
+        .map(|(key, content)| format!("    ({key:?}, {}),", escape_rust_string(content)))
         .collect();
     let styles_rs_content = format!(
         "#[allow(dead_code)]\npub static SOLARIX_STYLES: &[(&str, &str)] = &[\n{}\n];\n",
@@ -953,14 +968,22 @@ fn run_build_in(root_path: &Path, args: &mut impl Iterator<Item = String>) -> Re
     }
 
     let document = match mode {
-        BuildMode::Ssr => render_production_shell(&shell, &config, BuildMode::Ssr, None, &[])?,
+        BuildMode::Ssr => {
+            render_production_shell(&shell, &config, BuildMode::Ssr, None, &tree.styles)?
+        }
         BuildMode::Static => {
             let prerendered = if config.ssr {
                 prerender_ssr(&root)?
             } else {
                 String::new()
             };
-            render_production_shell(&shell, &config, BuildMode::Static, Some(&prerendered), &[])?
+            render_production_shell(
+                &shell,
+                &config,
+                BuildMode::Static,
+                Some(&prerendered),
+                &tree.styles,
+            )?
         }
     };
     atomic_write(&out.join("index.html"), document.as_bytes())?;
@@ -1146,22 +1169,61 @@ fn check_scaffold_version(root: &Path) -> Result<(), DevError> {
     if version_file.exists() {
         let existing = fs::read_to_string(&version_file)?;
         if existing.trim() != SCAFFOLD_VERSION {
-            return Err(DevError::Diagnostics(vec![DiagnosticMessage {
-                phase: "scaffold".into(),
-                code: "E-SCAFFOLD-STALE".into(),
-                message: format!(
-                    "scaffold version mismatch: expected {SCAFFOLD_VERSION}, found {}. Run `solarix new` in a clean directory or manually update scaffold files.",
+            return Err(stale_scaffold_error(
+                format!(
+                    "scaffold version mismatch: expected {SCAFFOLD_VERSION}, found {}; regenerate the scaffold with `solarix new`/`solarix init` or follow MIGRATION_GUIDE_v0.2.0.md.",
                     existing.trim()
                 ),
-                file: Some(".solarix/scaffold-version".to_owned()),
-                line: None,
-                column: None,
-                end_line: None,
-                end_column: None,
-                source: None,
-                generation: 0,
-                generated: false,
-            }]));
+                Some(".solarix/scaffold-version".to_owned()),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn stale_scaffold_error(message: String, file: Option<String>) -> DevError {
+    DevError::Diagnostics(vec![DiagnosticMessage {
+        phase: "scaffold".into(),
+        code: "E-SCAFFOLD-STALE".into(),
+        message,
+        file,
+        line: None,
+        column: None,
+        end_line: None,
+        end_column: None,
+        source: None,
+        generation: 0,
+        generated: false,
+    }])
+}
+
+/// Checks that the application was scaffolded by this CLI version and that
+/// its include! paths point at the v0.2.0 generated layout.
+fn check_scaffold_current(root: &Path) -> Result<(), DevError> {
+    let version_file = root.join(".solarix").join("scaffold-version");
+    if !version_file.exists() {
+        return Err(stale_scaffold_error(
+            "scaffold version marker .solarix/scaffold-version is missing; regenerate the scaffold with `solarix init` or follow MIGRATION_GUIDE_v0.2.0.md.".to_owned(),
+            Some(".solarix/scaffold-version".to_owned()),
+        ));
+    }
+    check_scaffold_version(root)?;
+    for (relative, stale) in [
+        ("src/client.rs", "generated/app_client.rs"),
+        ("src/bin/solarix-ssr.rs", "generated/app_ssr.rs"),
+        ("src/server.rs", "generated/app_ssr.rs"),
+    ] {
+        let path = root.join(relative);
+        let Ok(contents) = fs::read_to_string(&path) else {
+            continue;
+        };
+        if contents.contains(stale) {
+            return Err(stale_scaffold_error(
+                format!(
+                    "{relative} still includes `{stale}` from an older scaffold; switch to `generated/client/mod.rs` / `generated/ssr/mod.rs` as described in MIGRATION_GUIDE_v0.2.0.md."
+                ),
+                Some(relative.to_owned()),
+            ));
         }
     }
     Ok(())
@@ -1319,6 +1381,10 @@ let activeModule = null;
 let socket = null;
 let serverAuthenticated = false;
 let manager = Promise.resolve();
+
+globalThis.__solarix_scheduler_error = (message) => {
+    overlayDiagnostics([{ phase: 'scheduler', code: 'E-SCHEDULER-CYCLE', message: String(message) }]);
+};
 
 const validMessage = (message) => {
     if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
@@ -1592,9 +1658,18 @@ fn root_container(root_id: &str) -> Result<web_sys::Element, JsValue> {
         .ok_or_else(|| JsValue::from_str("root element not found"))
 }
 
+fn ensure_root_inactive() -> Result<(), JsValue> {
+    if ROOT.with(|root| root.borrow().is_some()) {
+        return Err(JsValue::from_str(
+            "a Solarix root is already active; call dispose and unmount first",
+        ));
+    }
+    Ok(())
+}
+
 #[wasm_bindgen]
 pub fn mount(root_id: &str) -> Result<(), JsValue> {
-    unmount()?;
+    ensure_root_inactive()?;
     solarix::dom::inject_styles(SOLARIX_STYLES)?;
     let container = root_container(root_id)?;
     while let Some(child) = container.first_child() {
@@ -1603,31 +1678,33 @@ pub fn mount(root_id: &str) -> Result<(), JsValue> {
             .map_err(|error| JsValue::from(error))?;
     }
     let _ = container.remove_attribute("data-solarix-hydrated");
-    container
-        .set_attribute("data-solarix-client-generation", SOLARIX_CLIENT_GENERATION)
-        .map_err(|error| JsValue::from(error))?;
     let rendered = App();
     container
         .append_child(rendered.as_node())
         .map_err(|error| JsValue::from(error))?;
     ROOT.with(|root| *root.borrow_mut() = Some(rendered));
+    if let Err(error) = container.set_attribute("data-solarix-client-generation", SOLARIX_CLIENT_GENERATION) {
+        let _ = unmount();
+        return Err(JsValue::from(error));
+    }
     Ok(())
 }
 
 #[wasm_bindgen]
 pub fn hydrate(root_id: &str) -> Result<(), JsValue> {
-    dispose()?;
+    ensure_root_inactive()?;
     solarix::dom::inject_styles(SOLARIX_STYLES)?;
     let container = root_container(root_id)?;
-    container
-        .set_attribute("data-solarix-client-generation", SOLARIX_CLIENT_GENERATION)
-        .map_err(|error| JsValue::from(error))?;
     let existing = container
         .first_child()
         .ok_or_else(|| JsValue::from_str("hydration root is empty"))?;
     let existing = DomNode::from_node(existing);
     let rendered = solarix::dom::hydrate_existing(&existing, || App())?;
     ROOT.with(|root| *root.borrow_mut() = Some(rendered));
+    if let Err(error) = container.set_attribute("data-solarix-client-generation", SOLARIX_CLIENT_GENERATION) {
+        let _ = unmount();
+        return Err(JsValue::from(error));
+    }
     Ok(())
 }
 
@@ -1912,7 +1989,25 @@ fn build_generation_inner(
         assets,
     };
     validate_generation_dir(temp_root, &manifest)?;
-    atomic_write(&temp_root.join("diagnostics.json"), b"[]\n")?;
+    let source_maps: Vec<serde_json::Value> = tree
+        .units
+        .iter()
+        .map(|unit| {
+            let mut map = source_map_json(&unit.client, &unit.ssr);
+            map["source_file"] = serde_json::json!(unit.relative);
+            map
+        })
+        .collect();
+    let diagnostics_document = serde_json::json!({
+        "protocol": DEV_PROTOCOL,
+        "generation": generation,
+        "diagnostics": [],
+        "source_maps": source_maps,
+    });
+    atomic_write(
+        &temp_root.join("diagnostics.json"),
+        serde_json::to_string_pretty(&diagnostics_document)?.as_bytes(),
+    )?;
     atomic_write(
         &temp_root.join("manifest.json"),
         serde_json::to_string_pretty(&manifest)?.as_bytes(),
@@ -2343,7 +2438,6 @@ fn source_line_for(root: &Path, file: &str, line: usize) -> Option<String> {
         .map(str::to_owned)
 }
 
-#[allow(dead_code)]
 fn source_map_json(client: &CompileArtifact, ssr: &CompileArtifact) -> serde_json::Value {
     fn entries(artifact: &CompileArtifact) -> Vec<serde_json::Value> {
         artifact.source_map.iter().map(|entry| serde_json::json!({
@@ -2435,14 +2529,15 @@ pub fn run_ssr_server(render: fn(&str) -> String) -> Result<(), DevError> {
                 continue;
             }
         };
-        let path = request
-            .lines()
-            .next()
-            .and_then(|line| line.split_whitespace().nth(1))
-            .unwrap_or("/")
-            .split('?')
-            .next()
-            .unwrap_or("/");
+        let path = match parse_get_target(&request) {
+            Ok(target) => target.split('?').next().unwrap_or("/"),
+            Err(message) => {
+                let response =
+                    http_response("405 Method Not Allowed", "text/plain", message.as_bytes());
+                let _ = stream.write_all(&response);
+                continue;
+            }
+        };
         // The shutdown token only exists in development; an empty token must
         // never authorize a shutdown request.
         if dev_mode && !shutdown_token.is_empty() && path == "/__solarix/shutdown" {
@@ -2507,6 +2602,14 @@ pub fn run_ssr_server(render: fn(&str) -> String) -> Result<(), DevError> {
         let _ = stream.write_all(&response);
     }
     Ok(())
+}
+
+fn parse_get_target(request: &str) -> Result<&str, &'static str> {
+    let mut parts = request.lines().next().unwrap_or("").split_whitespace();
+    match parts.next() {
+        Some("GET") => Ok(parts.next().unwrap_or("/")),
+        _ => Err("GET is required"),
+    }
 }
 
 /// Returns `true` when a GET path may be handled by the route renderer
@@ -3507,6 +3610,8 @@ fn classify_changes(
                 ssr_changed = true;
             }
             (Some("rs"), _) => client_changed = true,
+            // CSS is injected client-side by inject_styles during root HMR.
+            (Some("css"), _) if first != Some("public") => client_changed = true,
             (_, Some("index.html" | "solarix.toml" | "Cargo.toml" | "Cargo.lock" | "build.rs")) => {
                 client_changed = true;
                 ssr_changed = true;
@@ -3648,7 +3753,15 @@ fn handle_connection(mut stream: TcpStream, state: Arc<Mutex<SupervisorState>>) 
     }
     let response = {
         let Ok(guard) = state.lock() else { return };
-        serve_http(path, &guard)
+        if guard.allow_remote && !http_origin_allowed(&request) {
+            http_response(
+                "403 Forbidden",
+                "text/plain",
+                b"invalid Solarix development origin",
+            )
+        } else {
+            serve_http(path, &guard)
+        }
     };
     let _ = stream.write_all(&response);
 }
@@ -3825,6 +3938,18 @@ fn query_param<'a>(query: &'a str, wanted: &str) -> Option<&'a str> {
         let (key, value) = part.split_once('=')?;
         (key == wanted).then_some(value)
     })
+}
+
+/// Validates the Origin/Host pair of an ordinary HTTP request when the
+/// development server is bound remotely. Requests without an Origin header
+/// (normal top-level navigation) still require a Host header; when Origin is
+/// present it must match Host.
+fn http_origin_allowed(request: &str) -> bool {
+    match (header(request, "Origin"), header(request, "Host")) {
+        (Some(origin), Some(host)) => origin_matches_host(origin, host),
+        (None, Some(host)) => !host.is_empty(),
+        _ => false,
+    }
 }
 
 fn origin_matches_host(origin: &str, host: &str) -> bool {
@@ -5785,6 +5910,10 @@ pub fn App() -> DomNode {
         assert!(content.contains("pub static SOLARIX_STYLES"));
         assert!(content.contains("src/app.css"));
         assert!(content.contains(".app { color: red; }"));
+        assert!(
+            content.contains("(\"src/app.css\", \".app { color: red; }\\n\"),"),
+            "styles.rs must hold the CSS string directly, not a quoted/escaped copy: {content}"
+        );
     }
 
     #[test]
@@ -6226,8 +6355,8 @@ pub fn App() -> DomNode {
         assert!(changed.iter().any(|p| p == "src/menu.css"));
 
         let (client_changed, ssr_changed) = classify_changes(&before, &after);
-        assert!(client_changed);
-        assert!(ssr_changed);
+        assert!(client_changed, "CSS updates use root HMR");
+        assert!(!ssr_changed, "CSS updates must not trigger a full reload");
     }
 
     #[test]
@@ -6267,20 +6396,191 @@ pub fn App() -> DomNode {
         let _ssr_content1 = fs::read_to_string(&ssr_mod_rs).expect("read ssr1");
         let _styles_content1 = fs::read_to_string(&styles_rs).expect("read styles1");
 
-        // Corrupt the source - compiler is permissive so this will succeed but produce invalid output
-        fs::write(src.join("app.rsx"), "invalid rsx syntax <unclosed").expect("corrupt app.rsx");
+        let client_content1 = fs::read(&client_mod_rs).expect("read client1");
+        let ssr_content1 = fs::read(&ssr_mod_rs).expect("read ssr1");
+        let styles_content1 = fs::read(&styles_rs).expect("read styles1");
 
-        // Second compile - compiler is permissive, succeeds even with invalid syntax
+        // Corrupt the source with a compiler error.
+        fs::write(
+            src.join("app.rsx"),
+            r#"pub fn App() -> DomNode { <div></span> }"#,
+        )
+        .expect("corrupt app.rsx");
+
         let result = compile_tree(&root, &config, 2);
-        assert!(
-            result.is_ok(),
-            "compile_tree is permissive and succeeds even with invalid syntax"
-        );
-        let _tree2 = result.unwrap();
+        assert!(result.is_err(), "mismatched tag must fail compilation");
 
-        // Note: compile_tree is permissive and overwrites generated files even with invalid syntax.
-        // Full pipeline restoration (via run_cargo_build failure) is tested at integration level.
-        // Here we just verify compile_tree doesn't panic and produces some output.
+        // The previous generated tree must be preserved byte-for-byte.
+        assert_eq!(fs::read(&client_mod_rs).expect("client2"), client_content1);
+        assert_eq!(fs::read(&ssr_mod_rs).expect("ssr2"), ssr_content1);
+        assert_eq!(fs::read(&styles_rs).expect("styles2"), styles_content1);
+
+        // Fixing the source compiles again.
+        fs::write(
+            src.join("app.rsx"),
+            r#"pub fn App() -> DomNode { <div>Fixed</div> }"#,
+        )
+        .expect("fix app.rsx");
         let _tree2 = compile_tree(&root, &config, 3).expect("third compile");
+    }
+
+    #[test]
+    fn compile_tree_discovers_modules_depth_first_in_source_order() {
+        let root = temp_dir("compile-tree-dfs");
+        let src = root.join("src");
+        fs::create_dir_all(src.join("a")).expect("src dirs");
+        fs::write(
+            src.join("app.rsx"),
+            "mod a;\nmod b;\npub fn App() -> DomNode { <div>App</div> }\n",
+        )
+        .expect("app");
+        fs::write(
+            src.join("a.rsx"),
+            "mod a1;\npub fn A() -> DomNode { <div>A</div> }\n",
+        )
+        .expect("a");
+        fs::write(
+            src.join("a/a1.rsx"),
+            "pub fn A1() -> DomNode { <i>A1</i> }\n",
+        )
+        .expect("a1");
+        fs::write(
+            src.join("b.rsx"),
+            "pub fn B() -> DomNode { <div>B</div> }\n",
+        )
+        .expect("b");
+        let config = Config {
+            source: PathBuf::from("src/app.rsx"),
+            ..Config::default()
+        };
+        let tree = compile_tree(&root, &config, 1).expect("compile tree");
+        let order: Vec<&str> = tree
+            .units
+            .iter()
+            .map(|unit| unit.relative.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            vec!["src/app.rsx", "src/a.rsx", "src/a/a1.rsx", "src/b.rsx"]
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn scaffold_stale_includes_and_marker_fail_dev_and_build() {
+        let root = temp_dir("scaffold-stale-include");
+        scaffold_at(&root, false).expect("scaffold");
+        let client = root.join("src/client.rs");
+        let original = fs::read_to_string(&client).expect("client");
+        fs::write(
+            &client,
+            original.replace("generated/client/mod.rs", "generated/app_client.rs"),
+        )
+        .expect("write stale include");
+
+        let mut args = std::iter::empty();
+        let err = run_dev_in(&root, &mut args).expect_err("dev rejects stale include");
+        assert!(
+            matches!(err, DevError::Diagnostics(ref items) if items[0].code == "E-SCAFFOLD-STALE")
+        );
+        assert!(err.to_string().contains("MIGRATION_GUIDE_v0.2.0.md"));
+
+        let mut args = std::iter::empty();
+        let err = run_build_in(&root, &mut args).expect_err("build rejects stale include");
+        assert!(
+            matches!(err, DevError::Diagnostics(ref items) if items[0].code == "E-SCAFFOLD-STALE")
+        );
+        assert!(err.to_string().contains("MIGRATION_GUIDE_v0.2.0.md"));
+
+        fs::write(&client, original).expect("restore client");
+        fs::remove_file(root.join(".solarix/scaffold-version")).expect("remove marker");
+        let mut args = std::iter::empty();
+        let err = run_dev_in(&root, &mut args).expect_err("dev rejects missing marker");
+        assert!(
+            matches!(err, DevError::Diagnostics(ref items) if items[0].code == "E-SCAFFOLD-STALE")
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn dev_option_overrides_apply_host_port_open_and_no_hmr() {
+        let mut config = Config::default();
+        let mut args = [
+            "--host",
+            "127.0.0.2",
+            "--port",
+            "4123",
+            "--open",
+            "--no-hmr",
+        ]
+        .into_iter()
+        .map(str::to_owned);
+        apply_dev_options(&mut config, &mut args).expect("valid options");
+        assert_eq!(config.host.to_string(), "127.0.0.2");
+        assert_eq!(config.port, 4123);
+        assert!(config.open);
+        assert!(!config.hmr);
+
+        let mut args = ["--host", "bad"].into_iter().map(str::to_owned);
+        assert!(apply_dev_options(&mut config, &mut args).is_err());
+        let mut args = ["--port", "notaport"].into_iter().map(str::to_owned);
+        assert!(apply_dev_options(&mut config, &mut args).is_err());
+        let mut args = ["--wat"].into_iter().map(str::to_owned);
+        assert!(apply_dev_options(&mut config, &mut args).is_err());
+    }
+
+    #[test]
+    fn production_ssr_parser_requires_get() {
+        assert_eq!(
+            parse_get_target("GET /about?x=1 HTTP/1.1\r\nHost: localhost"),
+            Ok("/about?x=1")
+        );
+        assert!(parse_get_target("POST / HTTP/1.1\r\nHost: localhost").is_err());
+        assert!(parse_get_target("HEAD / HTTP/1.1").is_err());
+    }
+
+    #[test]
+    fn remote_http_origin_rules_require_host_and_matching_origin() {
+        assert!(http_origin_allowed(
+            "GET / HTTP/1.1\r\nHost: dev.example:3000\r\nOrigin: http://dev.example:3000"
+        ));
+        assert!(http_origin_allowed(
+            "GET / HTTP/1.1\r\nHost: dev.example:3000"
+        ));
+        assert!(!http_origin_allowed(
+            "GET / HTTP/1.1\r\nHost: dev.example:3000\r\nOrigin: http://evil.example"
+        ));
+        assert!(!http_origin_allowed(
+            "GET / HTTP/1.1\r\nHost: dev.example:3000\r\nOrigin: null"
+        ));
+        assert!(!http_origin_allowed("GET / HTTP/1.1"));
+    }
+
+    #[test]
+    fn scaffold_client_rejects_active_root_and_marks_after_hydration() {
+        let files = scaffold_files("app");
+        let client = files
+            .iter()
+            .find(|(path, _)| *path == "src/client.rs")
+            .map(|(_, content)| content.as_str())
+            .expect("scaffold client");
+        assert!(client.contains("fn ensure_root_inactive"));
+        assert!(client.contains("ensure_root_inactive()?"));
+        let hydrate_start = client.find("pub fn hydrate").expect("hydrate fn");
+        let hydrate = &client[hydrate_start..];
+        let check = hydrate
+            .find("ensure_root_inactive()?")
+            .expect("hydrate guard");
+        let call = hydrate
+            .find("hydrate_existing(&existing")
+            .expect("hydrate call");
+        let attr = hydrate
+            .find("data-solarix-client-generation")
+            .expect("generation attribute");
+        assert!(check < call, "active root must be rejected before hydrate");
+        assert!(
+            call < attr,
+            "generation attribute must be written only after hydration succeeds"
+        );
     }
 }

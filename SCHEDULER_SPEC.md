@@ -39,9 +39,12 @@ queued; a subsequent flush repeats the diagnostic until the offending effect is
 disposed. Work must not be silently dropped.
 
 The default budget is `100_000` effect operations. Native `flush_pending()`
-returns after recording the cycle diagnostic and leaves the queue intact;
-WASM reports recoverable construction/scheduler errors through the development
-diagnostic bridge and never recursively flushes.
+returns after recording the cycle diagnostic and leaves the queue intact
+(`scheduler_error()` peeks it; `take_scheduler_error()` clears it); it does not
+panic. WASM reports recoverable construction/scheduler errors through the
+development diagnostic bridge (`globalThis.__solarix_scheduler_error`, shown
+as the `E-SCHEDULER-CYCLE` overlay diagnostic by `solarix dev`, with a
+`console.error` fallback) and never recursively flushes.
 
 ## 5. Batch
 
