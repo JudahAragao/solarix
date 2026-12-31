@@ -788,7 +788,7 @@ mod wasm_scheduler {
                         cell.borrow_mut().scheduled = false;
                     });
                     crate::flush_pending();
-                    if let Some(message) = crate::take_scheduler_error() {
+                    if let Some(message) = crate::scheduler_error() {
                         __solarix_report_scheduler_error(&message);
                     }
                 }) as Box<dyn FnMut()>))
