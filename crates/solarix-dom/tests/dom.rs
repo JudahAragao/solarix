@@ -1313,7 +1313,7 @@ fn remount_after_hydration_failure_clears_container_and_mounts_new() {
         || {
             let new_fragment =
                 clone_template("<div><span>client</span></div>").expect("new template");
-            let new_root = new_fragment.first_child().expect("new root");
+            let _new_root = new_fragment.first_child().expect("new root");
             body()
                 .append_child(new_fragment.as_node())
                 .expect("mount new");
@@ -1321,7 +1321,7 @@ fn remount_after_hydration_failure_clears_container_and_mounts_new() {
     );
     assert!(result.is_ok());
     assert!(result.unwrap().hydration_abandoned);
-    assert!(is_hydrated(root.as_node()) == false);
+    assert!(!is_hydrated(root.as_node()));
     remove_container(&container);
 }
 
@@ -1329,7 +1329,7 @@ fn remount_after_hydration_failure_clears_container_and_mounts_new() {
 fn remount_rejects_already_hydrated_root() {
     let container = fresh_container();
     let fragment = clone_template("<div><span>server</span></div>").expect("template");
-    let root = fragment.first_child().expect("root");
+    let _root = fragment.first_child().expect("root");
     container.append_child(&fragment).expect("mount");
 
     // Mark the container as hydrated (remount checks the container element)
