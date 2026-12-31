@@ -35,6 +35,8 @@ use web_sys::{
     HtmlTemplateElement, HtmlTextAreaElement, Node,
 };
 
+pub mod router;
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
@@ -427,6 +429,12 @@ impl DomNode {
                 element.tag_name()
             ))),
         }
+    }
+
+    /// Creates a dedicated text node, or adopts the matching existing text
+    /// node during hydration.
+    pub fn from_text(text: &str) -> Self {
+        text_node_or_adopt(text).unwrap_or_else(|error| throw(error))
     }
 
     /// Appends `child` as the last child of this node.
@@ -936,6 +944,35 @@ fn hydration_target_active() -> bool {
     HYDRATION_TARGETS.with(|targets| !targets.borrow().is_empty())
 }
 
+pub(crate) fn hydration_in_progress() -> bool {
+    HYDRATION_ROOT.with(|root| root.borrow().is_some())
+}
+
+fn text_node_or_adopt(text: &str) -> Result<DomNode, JsValue> {
+    let document = document()?;
+    if hydration_target_active() {
+        let actual = HYDRATION_TARGETS.with(|targets| -> Result<Node, JsValue> {
+            let mut targets = targets.borrow_mut();
+            let target = targets
+                .last_mut()
+                .ok_or_else(|| dom_error("missing hydration target"))?;
+            let actual = target.nodes.get(target.cursor).cloned().ok_or_else(|| {
+                dom_error("hydration output has fewer roots than the server range")
+            })?;
+            if actual.node_type() != Node::TEXT_NODE || actual.node_value().as_deref() != Some(text)
+            {
+                return Err(dom_error("hydration static text mismatch"));
+            }
+            target.cursor += 1;
+            target.current = vec![actual.clone()];
+            Ok(actual)
+        })?;
+        return Ok(DomNode::from_node(actual).adopted());
+    }
+    let node = document.create_text_node(text);
+    Ok(DomNode::from_node(node.into()))
+}
+
 fn hydration_current_nodes() -> Vec<Node> {
     HYDRATION_TARGETS.with(|targets| {
         targets
@@ -996,7 +1033,7 @@ where
     Ok(result)
 }
 
-fn clone_template_for_hydration(html: &str) -> Result<DomNode, JsValue> {
+pub(crate) fn clone_template_for_hydration(html: &str) -> Result<DomNode, JsValue> {
     let expected = clone_template(html)?;
     let expected_nodes = child_nodes(&expected.node);
     HYDRATION_TARGETS.with(|targets| {
@@ -1034,6 +1071,9 @@ where
             "hydration root must be an existing element or node",
         ));
     }
+    // SSR_HYDRATION §5 step 1: validate the optional state payload and
+    // protocol version before touching the root or activating any resource.
+    validate_hydration_state()?;
     // Reset ALL stale hydration state so this call starts from a clean
     // slate, even if a previous hydration attempt left state behind (e.g.
     // due to a panic or early return). This prevents test-to-test
@@ -1502,6 +1542,7 @@ fn compare_hydration_children(expected: &[Node], actual: &[Node]) -> Result<(), 
 
 /// Resolves a child-index path during the initial static binding pass.
 pub fn resolve_path(root: &DomNode, path: &[usize]) -> Result<DomNode, JsValue> {
+    let hydrating = HYDRATION_ROOT.with(|slot| slot.borrow().is_some());
     if root.is_adopted() {
         let nodes = hydration_current_nodes();
         let Some(first) = path.first() else {
@@ -1516,21 +1557,20 @@ pub fn resolve_path(root: &DomNode, path: &[usize]) -> Result<DomNode, JsValue> 
                 dom_error(format!("missing hydrated node at static path {path:?}"))
             })?;
         }
-        return Ok(DomNode::from_node_with_mounted(
-            current,
-            Rc::clone(&root.mounted),
-        ));
+        let node = DomNode::from_node_with_mounted(current, Rc::clone(&root.mounted));
+        if hydrating {
+            return Ok(node.adopted());
+        }
+        return Ok(node);
     }
     let mut current = root.node.clone();
-    let path = if HYDRATION_ROOT.with(|slot| slot.borrow().is_some())
-        && root.node_type() != Node::DOCUMENT_FRAGMENT_NODE
-    {
+    let path = if hydrating && root.node_type() != Node::DOCUMENT_FRAGMENT_NODE {
         path.get(1..).unwrap_or_default()
     } else {
         path
     };
     for index in path {
-        current = if HYDRATION_ROOT.with(|root| root.borrow().is_some()) {
+        current = if hydrating {
             hydration_child_at(&current, *index)
         } else {
             let mut child = current.first_child();
@@ -1541,10 +1581,11 @@ pub fn resolve_path(root: &DomNode, path: &[usize]) -> Result<DomNode, JsValue> 
         }
         .ok_or_else(|| dom_error(format!("missing node at static path {path:?}")))?;
     }
-    Ok(DomNode::from_node_with_mounted(
-        current,
-        Rc::clone(&root.mounted),
-    ))
+    let node = DomNode::from_node_with_mounted(current, Rc::clone(&root.mounted));
+    if hydrating {
+        return Ok(node.adopted());
+    }
+    Ok(node)
 }
 
 fn hydration_child_at(parent: &Node, target: usize) -> Option<Node> {
@@ -2269,6 +2310,19 @@ pub fn add_event_listener_with_options<F>(
     element: &DomNode,
     event: &str,
     options: EventListenerOptions,
+    handler: F,
+) -> Result<EventListenerHandle, JsValue>
+where
+    F: FnMut(Event) + 'static,
+{
+    let target = event_target(element)?;
+    add_event_listener_to_target(target, event, options, handler)
+}
+
+pub(crate) fn add_event_listener_to_target<F>(
+    target: EventTarget,
+    event: &str,
+    options: EventListenerOptions,
     mut handler: F,
 ) -> Result<EventListenerHandle, JsValue>
 where
@@ -2280,7 +2334,6 @@ where
     if options.passive && options.prevent_default {
         return Err(dom_error("passive listeners cannot use prevent_default"));
     }
-    let target = event_target(element)?;
     let fired_once = Rc::new(Cell::new(false));
     let disposed = Rc::new(Cell::new(false));
     let fired_flag = Rc::clone(&fired_once);
@@ -2316,6 +2369,42 @@ where
         disposed,
         closure: RefCell::new(Some(closure)),
     })
+}
+
+/// Registers a direct listener on a non-DOM-node target (for example the
+/// window `popstate` event). During hydration the listener is deferred until
+/// root validation activates it.
+pub(crate) fn listen_on_target<F>(
+    target: EventTarget,
+    event: &str,
+    owner: &OwnerScope,
+    handler: F,
+) -> Result<(), JsValue>
+where
+    F: FnMut(Event) + 'static,
+{
+    if hydration_in_progress() {
+        let event = event.to_owned();
+        owner
+            .register_deferred_listener(move |owner| {
+                let listener = add_event_listener_to_target(
+                    target,
+                    &event,
+                    EventListenerOptions::default(),
+                    handler,
+                )?;
+                owner
+                    .register_listener(listener)
+                    .map_err(|_| dom_error("listener owner scope is disposed"))
+            })
+            .map_err(|_| dom_error("listener owner scope is disposed"))?;
+        return Ok(());
+    }
+    let listener =
+        add_event_listener_to_target(target, event, EventListenerOptions::default(), handler)?;
+    owner
+        .register_listener(listener)
+        .map_err(|_| dom_error("listener owner scope is disposed"))
 }
 
 // ---------------------------------------------------------------------------
@@ -2753,4 +2842,94 @@ impl Drop for OwnerGuard {
             *current.borrow_mut() = previous;
         });
     }
+}
+
+/// Injects or updates `<style data-solarix-css="key">` elements in the document `<head>`.
+///
+/// For each `(key, css)` pair in `styles` (in order):
+/// - If a `<style data-solarix-css="key">` already exists with the same content, it is adopted (no change).
+/// - If it exists with different content, its text content is updated (HMR case).
+/// - If it doesn't exist, a new `<style>` element is created and appended to `<head>`.
+///
+/// After processing all pairs, any existing `<style data-solarix-css>` elements whose keys
+/// are not in the provided list are removed from the document (pruning stale styles).
+///
+/// Returns `Err` if the document `<head>` cannot be accessed.
+pub fn inject_styles(styles: &[(&str, &str)]) -> Result<(), JsValue> {
+    let doc = document()?;
+    let head = doc
+        .query_selector("head")
+        .map_err(|e| dom_error(format!("failed to query head: {e:?}")))?
+        .ok_or_else(|| dom_error("document has no <head> element"))?;
+
+    // Collect keys from the provided styles for pruning
+    let provided_keys: std::collections::HashSet<&str> = styles.iter().map(|(k, _)| *k).collect();
+
+    // Process each style in order
+    for (key, css) in styles {
+        // Look for existing style with this key
+        let existing = find_style_by_key(&head, key)?;
+
+        match existing {
+            Some(style) => {
+                // Check if content is the same
+                let current_content = style.text_content().unwrap_or_default();
+                if current_content == *css {
+                    // Identical - adopt (no action needed)
+                    continue;
+                }
+                // Different content - update (HMR case)
+                style.set_text_content(Some(css));
+            }
+            None => {
+                // Not found - create new style element
+                let style = doc
+                    .create_element("style")
+                    .map_err(|e| dom_error(format!("failed to create style element: {e:?}")))?;
+                style
+                    .set_attribute("data-solarix-css", key)
+                    .map_err(|e| dom_error(format!("failed to set data-solarix-css: {e:?}")))?;
+                style.set_text_content(Some(css));
+                head.append_child(&style)
+                    .map_err(|e| dom_error(format!("failed to append style to head: {e:?}")))?;
+            }
+        }
+    }
+
+    // Prune stale styles: remove any style[data-solarix-css] whose key is not in provided_keys
+    let mut to_remove = Vec::new();
+    let mut child = head.first_child();
+    while let Some(node) = child {
+        child = node.next_sibling();
+        let Ok(elem) = node.dyn_into::<Element>() else {
+            continue;
+        };
+        if elem.tag_name().eq_ignore_ascii_case("style")
+            && let Some(key) = elem.get_attribute("data-solarix-css")
+            && !provided_keys.contains(key.as_str())
+        {
+            to_remove.push(elem);
+        }
+    }
+    for elem in to_remove {
+        let _ = head.remove_child(&elem);
+    }
+
+    Ok(())
+}
+
+fn find_style_by_key(head: &Element, key: &str) -> Result<Option<Element>, JsValue> {
+    let mut child = head.first_child();
+    while let Some(node) = child {
+        child = node.next_sibling();
+        let Ok(elem) = node.dyn_into::<Element>() else {
+            continue;
+        };
+        if elem.tag_name().eq_ignore_ascii_case("style")
+            && elem.get_attribute("data-solarix-css") == Some(key.to_owned())
+        {
+            return Ok(Some(elem));
+        }
+    }
+    Ok(None)
 }

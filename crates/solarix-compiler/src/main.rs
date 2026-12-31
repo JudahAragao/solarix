@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use solarix_compiler::{Target, compile};
+use solarix_compiler::{Target, compile_artifact_at};
 
 const USAGE: &str = "usage: solarix-c --target <client|ssr> <input.rsx> -o <output.rs> [--check]";
 
@@ -76,9 +76,10 @@ fn run() -> Result<(), ExitCode> {
         ExitCode::from(1)
     })?;
     let file = args.input.display().to_string();
+    let base = args.input.parent();
 
-    let output = match compile(&source, &file, args.target) {
-        Ok(output) => output,
+    let artifact = match compile_artifact_at(&source, &file, base, args.target) {
+        Ok(artifact) => artifact,
         Err(diagnostics) => {
             for diagnostic in diagnostics {
                 eprintln!("{diagnostic}");
@@ -108,7 +109,7 @@ fn run() -> Result<(), ExitCode> {
             .and_then(|ext| ext.to_str())
             .unwrap_or("rs")
     ));
-    if let Err(error) = std::fs::write(&temp_path, output) {
+    if let Err(error) = std::fs::write(&temp_path, artifact.code) {
         eprintln!("solarix-c: cannot write `{}`: {error}", temp_path.display());
         return Err(ExitCode::from(1));
     }

@@ -39,7 +39,18 @@ Component construction installs an owner guard. Nested component calls create ch
 6. Run remaining user cleanup callbacks.
 7. Release DOM references and mark disposed.
 
-Implementation may refine listener/effect order if callbacks cannot touch detached nodes; selected order must be consistent and tested. Cleanup should attempt remaining resources even if one cleanup callback fails/panics.
+This order is normative. Cleanup attempts remaining resources even if one
+cleanup callback fails. Native cleanup panics are captured, the remaining
+resources are released, and the first panic is returned as
+`ScopeDisposeError::CleanupPanicked` after the cleanup pass.
+Recoverable WASM cleanup failures are returned as `Result`/`JsValue`; arbitrary
+WASM panic recovery is not promised. The browser `wasm32-unknown-unknown` build
+uses `panic=abort`: a panic inside a cleanup traps before `catch_unwind`, so
+the `CleanupPanicked` return value applies to unwinding builds only. Because
+`solarix-dom` is compiled only for `wasm32`, the repository's `wasm-pack` tests
+cannot exercise that path; they cover recoverable `Result`/`JsValue` cleanup
+failures, and the `CleanupPanicked` construction remains covered by code
+review rather than a runtime assertion.
 
 ## 6. DOM ownership
 
@@ -51,4 +62,4 @@ No unconditional `Closure::forget`; no strong signal-to-effect cycle; no callbac
 
 ## 8. Tests
 
-Nested teardown; repeated dispose; parent-before-child; disposal while queued/during flush; native panic during construction/cleanup; recoverable WASM construction errors; list replacement; listener closure released; no post-unmount DOM mutation.
+Nested teardown; repeated dispose; parent-before-child; disposal while queued/during flush; recoverable WASM construction/cleanup errors; list replacement; listener closure released; no post-unmount DOM mutation. A native cleanup-panic test requires a native-testable scope core (or an unwinding WASM test build); the current `panic=abort` browser build traps before `catch_unwind`, as documented in §5.

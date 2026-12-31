@@ -1,15 +1,14 @@
 # Solarix — Implementation Plan
 
-**Version:** `0.1.0`  
-**Status:** Normative implementation contract — pre-code  
+**Version:** `0.1.0` runtime baseline / `0.2.0` development extension
+**Status:** Historical v0.1.0 implementation plan; current normative decisions are in `AGENTS.md`, `IMPLEMENTATION_CONTRACT_ADDENDUM.md`, and subsystem specifications.
 **License:** Apache-2.0  
 **Targets:** WebAssembly client (`wasm32-unknown-unknown`) and native Rust SSR  
 **Edition:** Rust 2024
 
-> Authority follows `AGENTS.md`, `IMPLEMENTATION_CONTRACT_ADDENDUM.md`, the
-> affected subsystem specification, `SOLARIX_ALL_SPECS.md`, this plan and the
-> questionnaire, then existing code/tests. The compiler must reject unsupported
-> syntax rather than silently reinterpret it.
+> This plan is subordinate to `AGENTS.md`, `IMPLEMENTATION_CONTRACT_ADDENDUM.md`
+> and the affected subsystem specification. `SOLARIX_ALL_SPECS.md` is generated
+> from those sources and is not an independent authority.
 
 ---
 
@@ -85,7 +84,7 @@ The following are explicitly not part of v0.1.0:
 - Multiple root nodes/fragments as a component return value. A component has exactly one root element.
 - `if:` and `for:` directives.
 - Streaming SSR, Suspense, async rendering, and server components.
-- Router, global state manager, CSS-in-JS, and built-in styling system.
+- Global state manager, CSS-in-JS, and built-in styling system.
 - Web Workers and multi-threaded reactive execution.
 - Automatic keyed reconciliation for dynamic lists.
 - Automatic form-control two-way binding. Input events and state updates are explicit Rust event handlers.
@@ -295,7 +294,9 @@ Children rules:
 - Text, dynamic text expressions, native elements, and nested custom components may appear as children.
 - Adjacent text nodes may be coalesced, but child order is preserved.
 - `Children` can be rendered with `{props.children}` in the component body.
-- Children are not automatically cloned. Ownership follows normal Rust rules; a component that needs repeated use must use an explicit supported clone operation.
+- Children are not automatically cloned or replayed. Ownership follows normal
+  Rust rules; repeated output requires explicitly constructing independent
+  `Children` payloads.
 
 ### 5.5 Native elements versus custom components
 
@@ -715,6 +716,53 @@ The exact sharing strategy must avoid compiling a WASM-only `DomNode` component 
 - Generated output should not be hand-edited.
 - Workspace path dependencies are sufficient for the initial examples; crates.io publication is a release task only if the project owner elects to publish.
 
+### 11.4 v0.2.0 development workflow
+
+The v0.2.0 development workflow is specified in `DEV_SERVER_SPEC.md` and is
+implemented as one new host-only package, `solarix-cli`, around the existing
+compiler and runtimes. No watcher, overlay, server, or protocol crates are
+created. The required consumer path is:
+
+```text
+cargo install solarix-cli
+        ↓
+solarix new app
+        ↓
+cargo run
+        ↓
+.rsx → client/SSR Rust → native/WASM builds → wasm-bindgen → local HTTP server
+```
+
+The scaffold is one Cargo package with `src/app.rsx`, target-aware
+`src/client.rs` and `src/server.rs`, a generated `solarix-dev` host binary,
+a root `index.html` shell, and `solarix.toml`. The existing three-crate SSR/client
+workspace remains supported as an advanced layout but is not the default.
+
+The workflow must provide:
+
+- `solarix new` and `solarix init` scaffolding;
+- `cargo run` startup as the only canonical post-scaffold development command;
+- exactly one new package, `solarix-cli`;
+- automatic compilation of client and SSR outputs from one source generation;
+- an internal health-checked SSR child behind a public supervisor port;
+- automatic WASM and `wasm-bindgen` browser asset generation;
+- a debounced watcher for `.rsx`, Rust, Cargo, build, and configuration files;
+- generation IDs, hashes, manifests, atomic asset publication, and stale-build
+  suppression;
+- structured terminal diagnostics with generated-Rust-to-`.rsx` source mapping;
+- a development-only browser error overlay rendered as safe text;
+- the versioned `solarix-dev/v1` JSON WebSocket protocol;
+- full page reload as a reliable fallback;
+- root-scoped hot replacement with deterministic disposal and no automatic state
+  preservation;
+- the native client-side router (`ROUTER_SPEC.md`): `<Router>`, `<Route>`,
+  `<Link>`, params, query, navigation, guards, scroll restoration, SSR route
+  rendering, hydration, and SPA fallback;
+- explicit production exclusion for watcher, diagnostics, reload, and HMR.
+
+The workflow must not add a Virtual DOM, keyed reconciliation, implicit state
+serialization, or arbitrary component-level state preservation.
+
 ## 12. Testing and acceptance
 
 ### 12.1 Reactive unit tests
@@ -776,6 +824,30 @@ wasm-pack test --headless --chrome
 
 If a browser runner is unavailable in a local environment, CI must run the browser test. A release cannot claim the browser acceptance criterion passed solely from native tests.
 
+### 12.6 v0.2.0 development workflow gates
+
+The v0.2.0 gate must execute the generated one-package scaffold, not only
+unit-test internal modules. It must verify:
+
+- `solarix new` creates a project and `cargo run` starts it;
+- client and SSR are generated from one `.rsx` source;
+- WASM and `wasm-bindgen` assets are generated without a manual
+  `wasm-bindgen` installation;
+- configuration errors, compiler errors, Rust errors, linker errors, server
+  errors, and watcher errors reach the terminal and overlay;
+- source diagnostics map generated Rust back to `.rsx` when possible;
+- WebSocket reconnect and generation ordering work;
+- a client-only change uses root HMR;
+- an SSR change swaps the internal SSR child and performs full reload;
+- failed builds preserve the active generation;
+- old root effects, listeners, ranges, callbacks, and handles are disposed;
+- production output does not expose watcher, WebSocket, overlay, or source
+  diagnostics;
+- the router gate covers route matching, `use_params()`, `use_query()`,
+  `<Link>`/pushState navigation, `popstate`, scroll restoration, client guards,
+  page replacement disposal, SSR route rendering, hydration parity, and the
+  development server SPA fallback.
+
 ## 13. Milestones
 
 | Milestone | Deliverables | Exit criteria |
@@ -784,6 +856,7 @@ If a browser runner is unavailable in a local environment, CI must run the brows
 | M2 — Compiler | parser, validator, CLI, client/SSR codegen | Snapshot suite passes for all v0.1.0 syntax; unsupported syntax produces diagnostics |
 | M3 — SSR and hydration | `solarix-ssr`, state collector, marker protocol, Axum example | Server HTML hydrates existing nodes without duplication; event interaction works |
 | M4 — Examples and release | examples, docs, CI, crate metadata | All quality gates pass; docs and examples match this contract; tag `v0.1.0` |
+| M5 — Development workflow | `solarix-cli`, scaffold, watcher, assets, diagnostics, reload and root HMR | `DEV_SERVER_SPEC.md` and scaffold E2E tests pass; `cargo run` serves a working browser app and failed builds preserve the last known-good generation |
 
 Dates are intentionally omitted. Milestones are complete only when their exit criteria pass, not when a calendar estimate expires.
 
@@ -807,7 +880,28 @@ Dates are intentionally omitted. Milestones are complete only when their exit cr
 - [x] Apache-2.0 `LICENSE` is present and correct.
 - [x] Release notes document limitations.
 
-## 15. Decisions that must not be silently changed
+## 15. v0.2.0 development checklist
+
+- [x] Exactly one new package, `solarix-cli`, contains all host development tooling.
+- [x] `solarix new` creates a one-package consumer scaffold.
+- [x] `solarix init` initializes an existing consumer application.
+- [x] Development server starts from the consumer application with `cargo run`.
+- [x] One `.rsx` source produces client and native SSR generations.
+- [x] WASM and `wasm-bindgen` assets are published atomically.
+- [x] The public supervisor swaps a healthy SSR child without changing its port.
+- [x] File watcher debounces changes and rejects stale build publication.
+- [x] Compiler and Cargo diagnostics appear in the safe-text browser overlay, with generated-to-`.rsx` source-map sidecars when spans are available.
+- [x] `solarix-dev/v1` WebSocket handshake, reconnect, and generation ordering work.
+- [x] Full reload works after a successful build.
+- [x] Root hot replacement disposes the old root before activation.
+- [x] HMR does not claim component, list, signal, memo, prop, or `Children` identity preservation.
+- [x] Failed builds preserve the last known-good application.
+- [x] Development endpoints and diagnostics are excluded from production.
+- [x] Client-side router (`<Router>`, `<Route>`, `<Link>`, params, query, navigation, guards, scroll, SSR/hydration) is implemented and covered by `scripts/verify-v020-router.sh`.
+- [x] Development server and production serving fall back route-like paths to the router.
+- [x] The v0.2.0 release notes and migration guide match the tested behavior.
+
+## 16. Decisions that must not be silently changed
 
 The following are architecture-level decisions for v0.1.0:
 

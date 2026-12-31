@@ -30,7 +30,7 @@ A `<` begins markup only if:
 - the complete opening element can be structurally parsed;
 - the context is not a Rust comparison, generic argument, turbofish, or continuation of another expression.
 
-Examples such as `a < b`, `Vec::<T>::new()`, generic bounds, and `foo::<A, B>()` remain Rust. If the parser cannot disambiguate safely, it MUST issue an ambiguity diagnostic instead of guessing. Parentheses may be recommended to clarify expression boundaries.
+Examples such as `a < b`, `Vec::<T>::new()`, generic bounds, and `foo::<A, B>()` remain Rust. The scanner diagnoses only structural ambiguities it can identify, such as an incomplete qualified path or a `<` that has neither a valid markup opening nor a complete Rust path/comparison. If neither interpretation can be proven, emit `E-AMBIGUOUS` instead of guessing; parentheses may be recommended.
 
 ## 4. Rust-aware balanced scanner
 
@@ -64,7 +64,8 @@ Build a small source-located AST with element, component, text, and expression n
 ## 7. Code generation
 
 - Slot IDs are sequential, deterministic, and assigned in depth-first source order per component template.
-- Client and SSR use the same traversal and slot-ID algorithm.
+- Client and SSR use the same traversal and slot-ID algorithm across the whole compilation unit, so the same markup template produces identical marker IDs for both targets.
+- Shared `.rsx` functions should keep one markup body and select the target-aware return type (for example a `#[cfg]`-gated `DomNode` type alias). Duplicating markup in separate client/SSR functions changes the slot sequence and breaks marker parity.
 - Generated code uses fully qualified Solarix paths, not injected wildcard imports.
 - Custom tags generate ordinary Rust function calls plus typed props struct literals; this is generated output, not public syntax.
 - Identical source/options/compiler version produce deterministic output.
@@ -84,4 +85,58 @@ Type-level result categories (for example, type mismatches, trait bounds) are le
 
 Comparison vs markup; generics/turbofish; nested closures; raw strings with hashes; char vs lifetime; nested comments; macros; `if`/`match`; qualified components; mismatched tags; void elements; duplicate props; deterministic client/SSR IDs; compile-pass and compile-fail fixtures.
 
+The v0.2.0 compiler gate additionally verifies that generated Rust source maps
+preserve the originating `.rsx` file and span for compiler diagnostics and
+remap machine-readable `rustc` diagnostics when the generated location has a
+mapping.
+
 Full Rust parsing, macro expansion, arbitrary markup positions, fragments, spreads, and automatic ambiguity recovery are deferred.
+
+## 9. v0.2.0 development integration
+
+The compiler remains a deterministic `.rsx` to `.rs` transformation. The
+development server may invoke the compiler library or the `solarix-c` binary,
+but both paths MUST produce the same output for the same source, target,
+compiler version, and options.
+
+The development build MUST compile the same source generation for both
+`Target::Client` and `Target::Ssr`. Compiler diagnostics are forwarded to the
+development diagnostic protocol with their original file, span, code, and
+message. A compiler failure MUST stop publication of that build generation.
+
+For development diagnostics, the compiler MUST also be able to produce a
+versioned source-map artifact. Entries use one-based line/column positions,
+half-open generated intervals, and the original `.rsx` file plus source span.
+The existing string-returning compile API remains available; the artifact API
+is `compile_artifact`. Rust diagnostics are remapped through this map when a
+generated interval has an entry. An unmapped diagnostic retains its generated
+Rust location and is labeled as generated-code output. Byte offsets are used
+internally and Unicode columns are reported as scalar-value columns.
+
+The watcher and development server are not parser extensions. Development
+mode MUST NOT broaden markup entry positions, accept unsupported syntax, or
+turn compiler errors into browser runtime fallbacks.
+
+## 10. v0.2.0 module and CSS directives
+
+At top level of a `.rsx` file, the compiler recognizes two item-level
+pre-passes before normal `.rsx` compilation:
+
+- `css!("relative/path.css");` reads the stylesheet relative to the `.rsx`
+  file directory, embeds it in the generated Rust, and records a `StyleEntry`
+  in `CompileArtifact.styles` keyed by the project-relative path with `/`
+  separators. Duplicate keys keep the first occurrence. Invalid syntax, nested
+  position, missing files, and path escapes fail with `E-CSS-*` diagnostics
+  carrying file, line, column, and span. The `solarix-c` single-file output
+  embeds `pub static __SOLARIX_CSS` entries; the development pipeline injects
+  styles from `SOLARIX_STYLES` instead.
+- Top-level `mod name;` declarations are preserved as Rust and reported in
+  source order in `CompileArtifact.modules`; the CLI resolves them to
+  `<dir>/name.rsx` or `<dir>/name/mod.rsx` transitively in depth-first source
+  order and reports `E-MOD-SOURCE` when no `.rsx` source exists.
+
+CSS and module discovery are not parser extensions: markup entry positions,
+AST rules, slot IDs, and generated Rust determinism are unchanged. The compiler
+rejects a second `<Router>` in the same template root with
+`E-ROUTE-MULTIPLE-ROUTERS`. An artifact carries both the generated code and
+the source map entries used by the development pipeline.

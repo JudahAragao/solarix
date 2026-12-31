@@ -7,15 +7,30 @@ on:
 jobs:
   rust:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.101.0
           components: rustfmt, clippy
           targets: wasm32-unknown-unknown
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
       - name: Format
         run: cargo fmt --all -- --check
+      - name: Generated specification consistency
+        run: scripts/generate-all-specs.sh --check
       - name: Native tests
         run: cargo test --workspace --all-targets
       - name: Native clippy
@@ -27,17 +42,52 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-pack
+      # ubuntu-latest pre-installs a matched Google Chrome and ChromeDriver
+      # pair (/usr/bin/google-chrome and /usr/bin/chromedriver). Ubuntu 24.04
+      # has no chromium-driver apt package and chromium-browser is a snap stub.
+      - name: Verify preinstalled Chrome and ChromeDriver
+        run: |
+          test -x /usr/bin/google-chrome
+          test -x /usr/bin/chromedriver
+          /usr/bin/google-chrome --version
+          /usr/bin/chromedriver --version
       - name: Browser runtime tests
+        timeout-minutes: 15
         run: wasm-pack test --headless --chrome crates/solarix-dom
       - name: Browser reactivity scheduler tests
+        timeout-minutes: 15
         run: wasm-pack test --headless --chrome crates/solarix-reactivity
       - name: Browser generated examples
+        timeout-minutes: 30
         run: |
           wasm-pack test --headless --chrome examples/counter-client
           wasm-pack test --headless --chrome examples/todo-client
           wasm-pack test --headless --chrome examples/form-client
           wasm-pack test --headless --chrome examples/ssr-axum/client
       - name: Native example tests
+        timeout-minutes: 15
         run: |
           cargo test --manifest-path examples/counter-ssr/Cargo.toml
           cargo test --manifest-path examples/ssr-axum/Cargo.toml --workspace
+      - name: v0.2.0 host E2E gate
+        timeout-minutes: 30
+        run: scripts/verify-v020-e2e.sh
+      - name: v0.2.0 browser HMR and fallback gate
+        timeout-minutes: 30
+        env:
+          CHROMEDRIVER: /usr/bin/chromedriver
+        run: scripts/verify-v020-browser-e2e.sh
+      - name: v0.2.0 production exclusion gate
+        timeout-minutes: 30
+        run: scripts/verify-v020-production.sh
+      - name: v0.2.0 package/install gate
+        timeout-minutes: 30
+        run: scripts/verify-v020-release.sh
+      - name: v0.2.0 production build gate
+        timeout-minutes: 30
+        env:
+          CHROMEDRIVER: /usr/bin/chromedriver
+        run: scripts/verify-v020-build.sh
+      - name: v0.2.0 router gate
+        timeout-minutes: 30
+        run: scripts/verify-v020-router.sh

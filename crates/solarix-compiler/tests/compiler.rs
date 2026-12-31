@@ -1,4 +1,38 @@
-use solarix_compiler::{Target, compile};
+use solarix_compiler::{Target, compile, compile_artifact};
+
+#[test]
+fn source_map_contains_markup_and_expression_entries() {
+    let source = r#"
+pub fn Counter() -> DomNode {
+    <p class={class}>{count}</p>
+}
+"#;
+    let artifact = compile_artifact(source, "src/app.rsx", Target::Client).expect("artifact");
+    assert!(
+        artifact
+            .source_map
+            .iter()
+            .any(|entry| entry.kind == "markup")
+    );
+    assert!(
+        artifact
+            .source_map
+            .iter()
+            .any(|entry| entry.kind == "rust-expression")
+    );
+    assert!(
+        artifact
+            .source_map
+            .iter()
+            .all(|entry| entry.source_file == "src/app.rsx")
+    );
+    let text = artifact
+        .source_map
+        .iter()
+        .find(|entry| entry.kind == "rust-expression")
+        .expect("expression entry");
+    assert!(text.source_start_line >= 1 && text.source_start_column >= 1);
+}
 
 fn client(source: &str) -> String {
     compile(source, "test.rsx", Target::Client).expect("client compile")
@@ -264,6 +298,7 @@ fn readonly_boolean_is_correct_in_executed_ssr_output() {
 extern crate self as solarix_ssr;
 
 pub fn escape_attr(value: &str) -> String { value.to_owned() }
+pub fn finish_html(html: String) -> String { html }
 pub fn Controls() -> String {
     <input readOnly={false} value="server" />
 }
@@ -631,6 +666,203 @@ fn rustc_rejects_unknown_prop_field() {
 }
 
 #[test]
+fn rustc_rejects_invalid_route_guard_signature() {
+    rustc_rejects_fixture(
+        "invalid_guard.rsx",
+        "expected fn pointer `fn() -> Option<&str>`",
+    );
+}
+
+#[test]
+fn compiler_rejects_duplicate_attributes() {
+    let errors = compile(
+        r#"pub fn App() -> DomNode { <div class="a" class="b">Content</div> }"#,
+        "dup.rsx",
+        Target::Client,
+    )
+    .expect_err("duplicate attrs");
+    assert_eq!(errors[0].code, "E-DUPLICATE_ATTR");
+}
+
+#[test]
+fn compiler_rejects_void_children() {
+    let errors = compile(
+        r#"pub fn App() -> DomNode { <input>Content</input> }"#,
+        "void.rsx",
+        Target::Client,
+    )
+    .expect_err("void children");
+    assert_eq!(errors[0].code, "E-VOID_CHILDREN");
+}
+
+// Event attributes on custom components are ordinary props, not event listeners
+// This is by design per EVENTS_SPEC.md §1: "Event-looking attributes on custom components are ordinary Rust props."
+// The compiler accepts them and treats them as regular props.
+
+#[test]
+fn compiler_rejects_assignment_expr_in_slot() {
+    let errors = compile(
+        r#"pub fn App() -> DomNode { let mut x = 0; <div>{x = 1}</div> }"#,
+        "assign.rsx",
+        Target::Client,
+    )
+    .expect_err("assignment expr");
+    assert_eq!(errors[0].code, "E-UNSUPPORTED_EXPR");
+}
+
+#[test]
+fn compiler_rejects_unit_block_in_slot() {
+    let errors = compile(
+        r#"pub fn App() -> DomNode { <div>{ let x = 1; }</div> }"#,
+        "unit.rsx",
+        Target::Client,
+    )
+    .expect_err("unit block");
+    assert_eq!(errors[0].code, "E-UNSUPPORTED_EXPR");
+}
+
+#[test]
+fn compiler_rejects_items_only_in_slot() {
+    let errors = compile(
+        r#"pub fn App() -> DomNode { <div>{ fn foo() {} }</div> }"#,
+        "items.rsx",
+        Target::Client,
+    )
+    .expect_err("items only");
+    assert_eq!(errors[0].code, "E-UNSUPPORTED_EXPR");
+}
+
+#[test]
+fn compiler_rejects_css_path_escape() {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let errors = compile_artifact_at(
+        r#"css!("../../etc/passwd"); pub fn App() -> DomNode { <div>Content</div> }"#,
+        "css_escape.rsx",
+        Some(&base),
+        Target::Client,
+    )
+    .expect_err("css path escape");
+    assert_eq!(errors[0].code, "E-CSS-PATH");
+}
+
+#[test]
+fn compiler_rejects_css_missing_file() {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let errors = compile_artifact_at(
+        r#"css!("nonexistent.css"); pub fn App() -> DomNode { <div>Content</div> }"#,
+        "css_missing.rsx",
+        Some(&base),
+        Target::Client,
+    )
+    .expect_err("css missing file");
+    assert_eq!(errors[0].code, "E-CSS-FILE");
+}
+
+#[test]
+fn compiler_rejects_css_invalid_literal() {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let errors = compile_artifact_at(
+        r#"let path = "styles.css"; css!(path); pub fn App() -> DomNode { <div>Content</div> }"#,
+        "css_lit.rsx",
+        Some(&base),
+        Target::Client,
+    )
+    .expect_err("css invalid literal");
+    assert_eq!(errors[0].code, "E-CSS-SYNTAX");
+}
+
+#[test]
+fn compiler_rejects_css_nested_position() {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let errors = compile_artifact_at(
+        r#"pub fn App() -> DomNode { <div> css!("nested.css"); </div> }"#,
+        "css_nested.rsx",
+        Some(&base),
+        Target::Client,
+    )
+    .expect_err("css nested");
+    assert_eq!(errors[0].code, "E-CSS-POSITION");
+}
+
+#[test]
+fn compiler_reports_mod_missing_source() {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let artifact = compile_artifact_at(
+        r#"mod missing_module; pub fn App() -> DomNode { <div>Content</div> }"#,
+        "mod_missing.rsx",
+        Some(&base),
+        Target::Client,
+    )
+    .expect("artifact compiles but reports missing source");
+    // The artifact should report the module but the CLI will diagnose E-MOD-SOURCE
+    assert_eq!(artifact.modules.len(), 1);
+    assert_eq!(artifact.modules[0].name, "missing_module");
+}
+
+#[test]
+fn router_compile_errors_are_actionable() {
+    let cases = [
+        (
+            "<Router><Route path={dynamic} page={Home} /></Router>",
+            "E-ROUTE-PATH-NOT-STATIC",
+        ),
+        ("<Link href={target}>About</Link>", "E-LINK-HREF-NOT-STATIC"),
+        (
+            "<Router><Route path=\"/\" page={Home} /><Route path=\"/\" page={About} /></Router>",
+            "E-ROUTE-DUPLICATE-PATH",
+        ),
+        (
+            "<Router><Route path=\"*\" page={Home} /><Route path=\"/\" page={About} /></Router>",
+            "E-ROUTE-STAR-NOT-LAST",
+        ),
+        (
+            "<Router><Route path=\"/\" page={Home}><Route path=\"/a\" page={About} /></Route></Router>",
+            "E-ROUTE-NESTED",
+        ),
+        (
+            "<main><Router><Route path=\"/\" page={Home} /></Router><Router><Route path=\"/a\" page={About} /></Router></main>",
+            "E-ROUTE-MULTIPLE-ROUTERS",
+        ),
+    ];
+    for (body, expected_code) in cases {
+        let source = format!("pub fn App() -> DomNode {{ {body} }}");
+        for target in [Target::Client, Target::Ssr] {
+            let errors = compile(&source, "router.rsx", target).expect_err("router diagnostic");
+            assert_eq!(errors[0].code, expected_code, "{body}");
+        }
+    }
+}
+
+#[test]
+fn router_and_link_generate_native_calls() {
+    let source = r#"
+pub fn App() -> DomNode {
+    <main>
+        <Router>
+            <Route path="/post/:id" page={Post} guard={require_auth} scroll={true} />
+            <Route path="*" page={NotFound} />
+        </Router>
+        <Link href="/about">About</Link>
+    </main>
+}
+"#;
+    let client = client(source);
+    assert!(client.contains("::solarix_dom::router::render_router"));
+    assert!(client.contains("::solarix_dom::router::Route { path: \"/post/:id\""));
+    assert!(client.contains("guard: ::std::option::Option::Some(require_auth)"));
+    assert!(client.contains("::solarix_dom::router::handle_link_click(\"/about\""));
+    assert!(client.contains("<!--solarix:v1:rs"));
+    assert!(client.contains("<!--solarix:v1:re"));
+
+    let ssr = ssr(source);
+    assert!(ssr.contains("::solarix_ssr::render_router(&["));
+    assert!(ssr.contains("::solarix_ssr::Route { path: \"/post/:id\""));
+    assert!(ssr.contains(" href=\\\"/about\\\""));
+    assert!(ssr.contains("<!--solarix:v1:rs"));
+    assert!(ssr.contains("<!--solarix:v1:re"));
+}
+
+#[test]
 fn compile_pass_fixtures_cover_client_and_ssr_targets() {
     let directory =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pass_ssr");
@@ -652,6 +884,25 @@ fn compile_pass_fixtures_cover_client_and_ssr_targets() {
             });
         }
     }
+}
+
+#[test]
+fn compile_artifact_contains_source_mapping_for_generated_output() {
+    let artifact = compile_artifact(
+        "pub fn View() -> String {\n    let value = 1;\n    <p>{value}</p>\n}",
+        "view.rsx",
+        Target::Ssr,
+    )
+    .expect("artifact compilation");
+    assert!(!artifact.code.is_empty());
+    assert!(!artifact.source_map.is_empty());
+    assert_eq!(artifact.source_map[0].source_file, "view.rsx");
+    assert!(
+        artifact
+            .source_map
+            .iter()
+            .any(|entry| entry.source_start_line >= 3)
+    );
 }
 
 #[test]
@@ -1126,4 +1377,169 @@ fn unterminated_diagnostic_codes_are_specific() {
         error_code("pub fn View() -> DomNode { /* unterminated <div/>"),
         "E-UNTERMINATED_COMMENT"
     );
+}
+
+// --- css! directive ------------------------------------------------------
+
+use solarix_compiler::compile_artifact_at;
+use std::path::{Path, PathBuf};
+
+fn css_fixture(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("solarix-css-{}-{}", std::process::id(), name));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("fixture dir");
+    for (relative, content) in files {
+        let path = dir.join(relative);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("fixture parent");
+        }
+        std::fs::write(path, content).expect("fixture file");
+    }
+    dir
+}
+
+fn css_code(
+    source: &str,
+    file: &str,
+    base: Option<&Path>,
+) -> Result<String, Vec<solarix_compiler::Diagnostic>> {
+    Ok(compile_artifact_at(source, file, base, Target::Client)?.code)
+}
+
+fn css_styles(
+    source: &str,
+    file: &str,
+    base: Option<&Path>,
+) -> Result<Vec<(String, String)>, Vec<solarix_compiler::Diagnostic>> {
+    Ok(compile_artifact_at(source, file, base, Target::Client)?
+        .styles
+        .into_iter()
+        .map(|entry| (entry.key, entry.content))
+        .collect())
+}
+
+#[test]
+fn css_directive_embeds_stylesheet_and_reports_style() {
+    let dir = css_fixture("embed", &[("app.css", ".menu { display: flex; }\n")]);
+    let source = "css!(\"app.css\");\n\npub fn App() -> DomNode { <div class=\"menu\"></div> }\n";
+    let styles = css_styles(source, "src/app.rsx", Some(&dir)).expect("styles");
+    assert_eq!(
+        styles,
+        vec![(
+            "src/app.css".to_owned(),
+            ".menu { display: flex; }\n".to_owned()
+        )]
+    );
+    let code = css_code(source, "src/app.rsx", Some(&dir)).expect("code");
+    assert!(
+        !code.contains("css!"),
+        "directive must be rewritten away:\n{code}"
+    );
+    assert!(
+        code.contains("pub static __SOLARIX_CSS"),
+        "missing const:\n{code}"
+    );
+    assert!(code.contains(".menu { display: flex; }"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn css_directive_missing_file_diagnoses() {
+    let dir = css_fixture("missing", &[]);
+    let errors = compile_artifact_at(
+        "css!(\"nope.css\");\n",
+        "src/app.rsx",
+        Some(&dir),
+        Target::Client,
+    )
+    .expect_err("missing file must diagnose");
+    assert_eq!(errors[0].code, "E-CSS-FILE");
+    assert_eq!(errors[0].file, "src/app.rsx");
+    assert_eq!(errors[0].line, 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn css_directive_non_string_literal_diagnoses() {
+    let errors = compile_artifact_at("css!(42);\n", "src/app.rsx", None, Target::Client)
+        .expect_err("non-string must diagnose");
+    assert_eq!(errors[0].code, "E-CSS-SYNTAX");
+}
+
+#[test]
+fn css_directive_nested_position_diagnoses() {
+    let errors = compile_artifact_at(
+        "pub fn f() { css!(\"x.css\"); }\n",
+        "src/app.rsx",
+        None,
+        Target::Client,
+    )
+    .expect_err("nested css! must diagnose");
+    assert_eq!(errors[0].code, "E-CSS-POSITION");
+}
+
+#[test]
+fn css_directive_in_string_or_comment_is_ignored() {
+    let source = "// css!(\"a.css\");\nlet s = \"css!(\\\"b.css\\\")\";\n";
+    let styles = css_styles(source, "src/app.rsx", None).expect("no styles");
+    assert!(styles.is_empty());
+    let code = css_code(source, "src/app.rsx", None).expect("code");
+    assert!(code.contains("css!(\"a.css\")"));
+    assert!(code.contains("css!("));
+}
+
+#[test]
+fn css_directive_path_escape_diagnoses() {
+    let dir = css_fixture("escape", &[]);
+    let errors = compile_artifact_at(
+        "css!(\"../fora.css\");\n",
+        "src/app.rsx",
+        Some(&dir),
+        Target::Client,
+    )
+    .expect_err("escape must diagnose");
+    assert_eq!(errors[0].code, "E-CSS-PATH");
+    let errors = compile_artifact_at(
+        "css!(\"/abs.css\");\n",
+        "src/app.rsx",
+        Some(&dir),
+        Target::Client,
+    )
+    .expect_err("absolute must diagnose");
+    assert_eq!(errors[0].code, "E-CSS-PATH");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn css_without_base_diagnoses() {
+    let errors = compile_artifact_at("css!(\"a.css\");\n", "src/app.rsx", None, Target::Client)
+        .expect_err("base required");
+    assert_eq!(errors[0].code, "E-CSS-BASE");
+}
+
+#[test]
+fn css_directive_without_semicolon_diagnoses() {
+    let errors = compile_artifact_at("css!(\"a.css\")\n", "src/app.rsx", None, Target::Client)
+        .expect_err("missing semicolon");
+    assert_eq!(errors[0].code, "E-CSS-SYNTAX");
+}
+
+#[test]
+fn css_multiple_directives_single_const_in_source_order() {
+    let dir = css_fixture("multi", &[("a.css", ".a{}"), ("b.css", ".b{}")]);
+    let source = "css!(\"a.css\");\ncss!(\"b.css\");\n";
+    let styles = css_styles(source, "src/app.rsx", Some(&dir)).expect("styles");
+    assert_eq!(
+        styles,
+        vec![
+            ("src/a.css".to_owned(), ".a{}".to_owned()),
+            ("src/b.css".to_owned(), ".b{}".to_owned()),
+        ]
+    );
+    let code = css_code(source, "src/app.rsx", Some(&dir)).expect("code");
+    assert_eq!(code.matches("pub static __SOLARIX_CSS").count(), 1);
+    let a = code.find(".a{}").expect("a content");
+    let b = code.find(".b{}").expect("b content");
+    assert!(a < b, "entries must keep source order");
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,7 +1,7 @@
 # AGENTS.md — Solarix
 
 **Project:** Solarix
-**Target contract:** v0.1.0
+**Target contract:** v0.2.0 development workflow, preserving the v0.1.0 runtime contract
 **Rust edition:** 2024
 **Targets:** WASM client + native Rust SSR
 **Document status:** normative rules for AI agents and automated contributors.
@@ -32,7 +32,7 @@ When in doubt, or when instructions conflict or differ, follow this order:
 1. Explicit rules in this `AGENTS.md`.
 2. `IMPLEMENTATION_CONTRACT_ADDENDUM.md` for normative decisions and previously resolved conflicts.
 3. The specification for the affected subsystem.
-4. `SOLARIX_ALL_SPECS.md`, as the consolidated reference.
+4. `SOLARIX_ALL_SPECS.md`, as a generated consistency artifact only; it never overrides its source documents.
 5. `IMPLEMENTATION_PLAN.md` and `IMPLEMENTATION_QUESTIONNAIRE.md`, subject to corrections made by the documents above.
 6. Existing code and tests, which may reveal the current state but do not silently override the contract.
 7. General conventions, external knowledge, and agent preferences.
@@ -53,8 +53,10 @@ Read the corresponding specification before changing a subsystem:
 | Events and listener disposal | `EVENTS_SPEC.md` |
 | SSR, markers, state, and hydration | `SSR_HYDRATION_SPEC.md` |
 | Scopes, resources, and lifecycle | `MEMORY_LIFECYCLE_SPEC.md` |
+| Development server, watcher, reload, and HMR | `DEV_SERVER_SPEC.md` |
+| Client-side router: routes, params, query, navigation, SSR/hydration, dev fallback | `ROUTER_SPEC.md` |
 
-If a specification is missing, incomplete, or contradictory, do not silently invent a rule. Identify the gap, describe the alternatives, and request a decision when it would change the public contract or an architectural guarantee.
+If a specification is missing, incomplete, or contradictory, identify the gap and record the resolution in the normative documents before implementation. A material public-contract change requires an explicit owner decision; this branch's approved v0.2.0 decisions are recorded in `IMPLEMENTATION_CONTRACT_ADDENDUM.md`.
 
 ## 3. Non-negotiable v0.1.0 invariants
 
@@ -169,6 +171,13 @@ The compiler recognizes a limited markup grammar in documented Rust expression p
 Every compiler error must be actionable and, whenever possible, include file, line, column, span, error code, and explanation.
 
 At minimum, diagnose malformed/unbalanced tags, mismatched closing names, duplicate attributes/props, invalid props, unsupported spreading, children on void elements, unterminated slots, ambiguous `<`, and unsupported expression categories.
+
+### 5.4 v0.2.0 CSS and module directives
+
+- `css!("relative/path.css");` is a top-level `.rsx` item. The path is relative to the `.rsx` file directory, must stay inside the project, and its content is embedded in generated Rust. The artifact reports styles deduplicated by project-relative key in source order. CSS failures use `E-CSS-*` diagnostics with file, line, column, and span.
+- `mod name;` declarations in `.rsx` are reported in source order. The CLI discovers `<dir>/name.rsx` or `<dir>/name/mod.rsx` transitively in depth-first source order, mirrors the module tree under `src/generated/{client,ssr}/`, and reports `E-MOD-SOURCE` when no `.rsx` source exists.
+- `css!` and module discovery do not change markup parsing, ownership, or code generation rules; generated Rust remains ordinary Rust.
+- A template root contains at most one `<Router>`; a second `<Router>` in the same template is `E-ROUTE-MULTIPLE-ROUTERS`.
 
 ## 6. Reactivity and scheduler
 
@@ -375,6 +384,69 @@ The following items are explicitly out of scope. Do not introduce them for conve
 
 A future idea may be recorded as a proposal, but it must not enter the implementation without an explicit decision and contract update.
 
+### 11.1 v0.2.0 development tooling
+
+The v0.2.0 branch is authorized to implement the development workflow in
+`DEV_SERVER_SPEC.md` with exactly one new package, `solarix-cli`. That
+host-only package contains the scaffold, supervisor, HTTP server, watcher,
+WebSocket protocol, diagnostics, reload, and root-scoped HMR. Do not split
+these responsibilities into additional crates without a new contract
+decision.
+
+The supported consumer path is `solarix new` followed by `cargo run` in the
+generated one-package application. The workflow includes automatic client/SSR
+generation, WASM/`wasm-bindgen` assets, a health-checked native SSR child,
+atomic generations, structured terminal/browser diagnostics, full reload, and
+root-scoped hot replacement.
+
+The branch is also authorized to implement `solarix build` as specified in
+`DEV_SERVER_SPEC.md`: it writes the deployable application to
+`target/solarix/build/` in the mode from `solarix.toml [build] mode` (`ssr`
+default, `static` for prerendered output). The scaffold's root `index.html`
+is a clean shell with no development code — the development server injects
+its bootstrap, overlay, and state payload at serve time, and the build
+resolves the same file for production. Development tokens in the shell must
+fail the build with an explicit diagnostic.
+
+The branch is also authorized to implement a client-side router as specified
+in `ROUTER_SPEC.md`: native `<Router>`, `<Route path="/">`, `<Link href="/">`,
+`use_params()`, `use_query()`, and `navigate()` in `.rsx`, with SSR rendering
+the route matching the request path and the client hydrating and taking over.
+The router reuses the existing dynamic-range mechanism for page swaps and does
+not preserve page state between routes.
+
+These features are development tooling and do not relax the v0.1.0 runtime
+invariants. In particular, hot replacement must dispose the old root before
+activating the new one, must not introduce a Virtual DOM or keyed
+reconciliation, and must not preserve arbitrary signals, memos, props,
+component identity, list identity, or `Children` by inspecting private runtime
+state. There is no automatic HMR state serialization in v0.2.0.
+
+The development event protocol is versioned JSON `solarix-dev/v1`. The browser
+bootstrap exposes `mount`, `hydrate`, and `dispose`, and hydration remains
+strict. A failed build preserves the active generation; a failed HMR falls
+back to full reload. The browser may retain an internal compiled WASM module,
+but no old instance, closure, listener, effect, range, or root reference may
+remain active.
+
+The v0.2.0 operational decisions are fixed as follows:
+
+- `dispose` releases resources only; `unmount` releases resources and removes
+  the exact root DOM node. Root HMR performs both before mounting the new root.
+- Native `create_effect` runs synchronously on creation. Native writes outside a
+  batch flush synchronously; writes inside a batch flush when the outer batch
+  exits. WASM writes schedule one microtask.
+- A cleanup panic is captured while the remaining cleanups run; native
+  cleanup panics are returned as `ScopeDisposeError::CleanupPanicked` after
+  the cleanup pass. Recoverable WASM construction errors remain
+  `Result`/`JsValue` values.
+- The generation manifest and WebSocket envelopes are versioned JSON schemas.
+  Unknown fields are tolerated for forward compatibility; unknown protocol or
+  message versions are rejected.
+- The supervisor uses a polling watcher when a native filesystem watcher is
+  unavailable, ignores generated/target/.git paths, and publishes only the
+  newest completed generation.
+
 ## 12. Mandatory workflow
 
 Before editing:
@@ -435,6 +507,41 @@ Before considering v0.1.0 ready, tests must exist for:
 - Marker parity and determinism between SSR and client.
 - Hydration with missing, duplicate, reordered markers, incorrect types, and extra nodes.
 - Hydration failure without active listeners or duplicated DOM.
+
+Before considering v0.2.0 ready, tests must also exist for:
+
+- `solarix new`, `solarix init`, and scaffolded `cargo run` startup;
+- one-source client/SSR generation and atomic asset publication;
+- watcher debounce, stale-generation suppression, and clean shutdown;
+- native SSR child health checks and process swapping;
+- `solarix-dev/v1` WebSocket handshake, reconnect, and ordering;
+- generated-Rust-to-`.rsx` source mapping for Rust diagnostics;
+- browser overlay, full reload, root HMR, and HMR fallback;
+- disposal of old effects, listeners, ranges, callbacks, and root handles;
+- production exclusion of watcher, WebSocket, overlay, reload, HMR, and source
+  diagnostics.
+- `scripts/verify-v020-e2e.sh` passes for the host workflow and HTTP/WebSocket
+  generation flow;
+- `scripts/verify-v020-browser-e2e.sh` passes with ChromeDriver for real root
+  mount, HMR disposal/activation, and HMR event classification;
+- `scripts/verify-v020-production.sh` passes, proving production WASM
+  dependency and development-identifier exclusion;
+- `scripts/verify-v020-release.sh` passes, packaging all six packages and
+  rehearsing publication with `cargo publish --dry-run` for the three base
+  packages (`solarix-reactivity`, `solarix-ssr`, `solarix-compiler`) plus any
+  dependent package whose `0.2.0` workspace dependencies exist on crates.io
+  (all six once the `0.2.0` versions are published);
+- `scripts/verify-v020-build.sh` passes, proving `solarix build` output
+  structure, absence of development material, production binary serving, and
+  real browser hydration of the prerendered static export;
+- `scripts/verify-v020-router.sh` passes, proving route matching, parameter
+  capture, query string reading, `<Link>` navigation with `pushState`,
+  `popstate`, scroll restoration, client guards, page replacement disposal,
+  SSR route rendering, hydration parity, and the development server SPA
+  fallback;
+- HTTP traversal, binary assets, MIME types, complete TOML parsing, WebSocket
+  frame limits, protocol errors, and Cargo JSON diagnostic remapping have
+  dedicated assertions.
 
 ## 14. Contract changes
 

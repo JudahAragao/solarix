@@ -36,3 +36,10 @@ Capture/bubble order; default prevention; passive constraints; stop propagation;
 `stopImmediatePropagation` for later same-target listeners; once; unmount
 cleanup; list replacement cleanup; closure release; signal updates inside
 handlers.
+
+The v0.1.0 public `.rsx` grammar exposes only `on` followed by a non-empty
+ASCII event name, for example `onClick` and `onInput`. The runtime converts the
+name to the browser event spelling using the documented lowercase mapping.
+Capture/passive/once/prevent-default/stop-propagation options are runtime
+descriptor fields, not implicit `.rsx` modifiers; unsupported modifier syntax
+is rejected by the compiler. Handlers have type `FnMut(web_sys::Event) + 'static`.

@@ -63,7 +63,9 @@ Ordinary props are snapshots. A prop containing `ReadSignal<T>` or `Memo<T>` can
 
 Cloning children could duplicate listener/effect ownership or imply that a DOM node can be mounted in two places. Therefore `Children` MUST NOT implement unconditional `Clone` in v0.1.0.
 
-v0.1.0 has no repeated-consumption mechanism; a consumer may render separate child payloads only by explicitly creating separate supported values.
+v0.1.0 has no repeated-consumption mechanism. A consumer that needs the same
+logical content in two places must explicitly construct two independent
+`Children` payloads; `Children` itself is never cloned or replayed.
 
 ## 5. Component scope
 

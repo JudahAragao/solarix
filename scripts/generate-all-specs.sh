@@ -7,7 +7,7 @@ temporary="$(mktemp)"
 trap 'rm -f "$temporary"' EXIT
 
 {
-    printf '%s\n\n' '# Solarix v0.1.0 — Complete Architecture Specifications'
+    printf '%s\n\n' '# Solarix v0.2.0 — Complete Architecture Specifications'
     documents=(
         README.md
         IMPLEMENTATION_CONTRACT_ADDENDUM.md
@@ -20,6 +20,8 @@ trap 'rm -f "$temporary"' EXIT
         EVENTS_SPEC.md
         SSR_HYDRATION_SPEC.md
         MEMORY_LIFECYCLE_SPEC.md
+        DEV_SERVER_SPEC.md
+        ROUTER_SPEC.md
     )
     for index in "${!documents[@]}"; do
         document="${documents[$index]}"

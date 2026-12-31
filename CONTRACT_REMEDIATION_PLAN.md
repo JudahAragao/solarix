@@ -1,6 +1,8 @@
 # Solarix v0.1.0 Contract Remediation — Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> Historical task-by-task instructions are retained for traceability. The
+> completion table below is the authoritative status; the checkboxes are not a
+> second source of truth and do not require an unavailable external skill.
 
 **Goal:** Close every gap found in the 2026-12-25 read-only contract audit (F1–F4, M1–M10, doc drift A1–A13, and all missing §13 release-gate tests) so the repository is fully compliant with AGENTS.md and every subsystem spec.
 
@@ -24,12 +26,16 @@ The implementation and validation status below is the current source of truth fo
 | 22–25 | Complete with target limitation recorded | `scripts/generate-all-specs.sh` deterministically regenerates and `--check` verifies the consolidated document. Panic behavior is covered by native RAII/reactivity tests and WASM DOM tests; a native `hydrate_existing` test is impossible because `solarix-dom` is intentionally WASM-only, so the limitation is documented rather than faked. |
 | 26 | Complete | Release commit and annotated tag `v0.1.0` are created; the tag is pushed to the configured `origin` remote after the local gates passed. |
 
+The v0.1.0 remediation is closed. New v0.2.0 implementation work is tracked
+by `IMPLEMENTATION_PLAN.md`, `DEV_SERVER_SPEC.md` and the v0.2.0 release gate;
+the unchecked historical steps below are retained only as audit evidence.
+
 The local release gates that have been run are listed in the completion report. Remote GitHub Actions and release tagging remain external gates, not silently assumed results.
 
 ## Global Constraints
 
 - AGENTS §3 invariants hold for every task: no VDOM, no component re-execution, no keyed diffing, `.rsx → .rs → rustc`, single-threaded `Rc/Weak/RefCell` reactivity, JSX-like syntax only.
-- AGENTS §11 out-of-scope list: nothing in this plan adds fragments, spreads, `rsx!`, directives, streaming, router, global state, or `Send`/`Sync`.
+- AGENTS §11 out-of-scope list: nothing in this plan adds fragments, spreads, `rsx!`, directives, streaming, global state, or `Send`/`Sync`.
 - No new dependencies (AGENTS §15).
 - Every task ends green on: `cargo fmt --all -- --check`, `cargo test --workspace --all-targets`, `cargo clippy --workspace --all-targets -- -D warnings`, and (for runtime tasks) `cargo check --workspace --target wasm32-unknown-unknown` + the relevant `wasm-pack test --headless --chrome` commands.
 - Determinism: no randomness/clocks/map-iteration-order in generated or hydration paths.

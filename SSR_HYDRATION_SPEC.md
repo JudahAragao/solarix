@@ -12,9 +12,19 @@ Hydratable output must not depend on independently generated random values, inde
 
 ## 3. Escaping and state
 
-Use context-appropriate escaping for text (`&`, `<`, `>`), quoted attributes (`&`, `<`, `>`, `"`, `'`), and JSON script payloads. Escape closing-script sequences safely. Never concatenate untrusted values as raw HTML. The public SSR API accepts child output only through the explicit `TrustedHtml` boundary used by compiler-generated output; plain `String`/`&str` are not raw-HTML inputs.
+Use context-appropriate escaping for text (`&`, `<`, `>`), quoted attributes (`&`, `<`, `>`, `"`, `'`), and JSON script payloads. Escape closing-script sequences safely. Never concatenate untrusted values as raw HTML. The compiler-generated SSR component return value (`String`) is the trusted output boundary: it contains only markup the compiler emitted, with application values escaped through `escape_text`/`escape_attr`. `TrustedHtml` is the explicit boundary for reviewed renderers that emit markup directly; untrusted text must pass through `escape_text`/`escape_attr` before entering either boundary. `Children::from_trusted_html` and `into_html` finalize already-rendered compiler output; they do not escape arbitrary application strings.
 
 Only explicitly registered serializable state is emitted. Registration has a stable key, serializable value, and root/component scope. No automatic serialization of all signals or props. Duplicate keys/unsupported values are errors. The emitted payload is a versioned JSON envelope with `version` and an object-valued `values` member; the client validates script type, JSON syntax, envelope shape, and protocol version before activating hydration.
+
+The public registration API is `StateCollector::register<T: Serialize>(key,
+value)`. Keys are unique within one root and values are emitted in sorted-key
+order. `read_hydration_state` validates the script element and returns a
+`HydrationState`; `HydrationState::get<T: DeserializeOwned>(key)` performs
+typed lookup and returns an explicit missing/type error. `hydrate_existing`
+and `hydrate_existing_with_template` both validate the state payload before
+rendering or activating any effect or listener. `TrustedHtml` is an owned
+boundary for compiler-generated or reviewed renderer output; untrusted text
+must pass through `escape_text`/`escape_attr` first.
 
 ## 4. Marker protocol
 
@@ -52,3 +62,26 @@ listeners and effects are activated only when the complete render succeeds.
 ## 8. Tests
 
 Marker parity; escaping; safe JSON; deterministic output; successful hydration preserves node object identity; missing/duplicate/reordered/wrong-kind/extra nodes; state version mismatch; no listeners on failed validation; explicit remount; no duplicate DOM.
+
+## 9. v0.2.0 development reload
+
+The development server may request a new SSR/client generation after a source
+change. A successful generation MUST use one compiler version and one marker
+protocol for both outputs. A failed generation MUST leave the last known-good
+HTML/assets active and MUST report the structured diagnostic.
+
+When a browser receives a replacement generation, it MUST dispose the current
+root and then perform the normal mount or strict hydration transaction. It
+MUST NOT attach listeners or effects from the new generation before structural
+validation succeeds. Generation IDs prevent an older asynchronous build or
+browser event from replacing a newer one.
+
+Development reload and hot replacement do not change the hydration guarantee:
+the browser still adopts existing server nodes, never clones a second tree,
+and never silently repairs a mismatched subtree.
+
+For the v0.2.0 workflow, the public development supervisor owns the public
+HTTP port and may proxy to a health-checked native SSR child on an internal
+loopback port. After a successful SSR build it switches to the new child before
+stopping the old one. The browser receives a full reload when the SSR output or
+document shell changes; client-only changes may use root-scoped HMR.

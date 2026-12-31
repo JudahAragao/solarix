@@ -1,0 +1,26 @@
+[package]
+name = "solarix-cli"
+description = "Solarix host development workflow, scaffold, supervisor and dev protocol."
+version = "0.2.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/JudahAragao/solarix"
+readme = "../../README.md"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "solarix"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+toml = "0.5.11"
+solarix-compiler = { version = "0.2.0", path = "../solarix-compiler" }
+wasm-bindgen-cli-support = "=0.2.131"
+
+# `libc` backs the `#[cfg(unix)]` signal handlers only.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

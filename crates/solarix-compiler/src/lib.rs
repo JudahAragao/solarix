@@ -6,16 +6,19 @@
 //! [`Target::Ssr`]). Rust types, visibility, lifetimes, and ownership remain
 //! the responsibility of `rustc`.
 
+mod directives;
 mod lex;
 mod parser;
 
+use std::collections::BTreeSet;
 use std::fmt;
+use std::path::Path;
 
 use lex::{
     block_comment_end, escape_attr, escape_text, event_name, is_boolean_attribute,
     line_comment_end, literal_end, rust_string_literal,
 };
-use parser::{AttrValue, Component, Element, Node, Parser, Span};
+use parser::{Attr, AttrValue, Component, Element, Node, Parser, Span};
 
 /// Compilation target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +28,58 @@ pub enum Target {
     /// Native HTML string output.
     Ssr,
 }
+
+/// A generated-Rust span mapped back to the originating `.rsx` source.
+/// Positions are one-based lines/columns and half-open columns are used for
+/// both intervals. Entries for Rust expressions are exact generated spans;
+/// generated scaffolding without a source expression is intentionally absent
+/// and must remain labeled as generated code by development tooling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceMapEntry {
+    pub generated_start_line: usize,
+    pub generated_start_column: usize,
+    pub generated_end_line: usize,
+    pub generated_end_column: usize,
+    pub source_file: String,
+    pub source_start_line: usize,
+    pub source_start_column: usize,
+    pub source_end_line: usize,
+    pub source_end_column: usize,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompileArtifact {
+    pub code: String,
+    pub source_map: Vec<SourceMapEntry>,
+    /// Top-level `mod name;` declarations found in the source (order of appearance).
+    pub modules: Vec<ModuleDecl>,
+    /// CSS stylesheets embedded via `css!("path.css")` directives (deduped by key, order of appearance).
+    pub styles: Vec<StyleEntry>,
+}
+
+/// A top-level module declaration (`mod name;` or `pub mod name;`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleDecl {
+    pub name: String,
+    pub line: usize,
+    pub column: usize,
+}
+
+/// A CSS stylesheet entry from a `css!` directive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StyleEntry {
+    /// Project-relative key (forward slashes), used for deduplication and injection.
+    pub key: String,
+    /// Raw CSS content.
+    pub content: String,
+    /// Source line of the directive.
+    pub line: usize,
+    /// Source column of the directive.
+    pub column: usize,
+}
+
+type SourceHint = (Span, String, &'static str);
 
 impl fmt::Display for Target {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -145,6 +200,14 @@ impl DiagnosticSink {
 /// returned. Successful output is deterministic for the same source, file
 /// name, and target.
 pub fn compile(source: &str, file: &str, target: Target) -> Result<String, Vec<Diagnostic>> {
+    compile_with_hints(source, file, target).map(|(output, _)| output)
+}
+
+fn compile_with_hints(
+    source: &str,
+    file: &str,
+    target: Target,
+) -> Result<(String, Vec<SourceHint>), Vec<Diagnostic>> {
     let mut compiler = Compiler {
         source,
         file,
@@ -152,13 +215,197 @@ pub fn compile(source: &str, file: &str, target: Target) -> Result<String, Vec<D
         diagnostics: DiagnosticSink::default(),
         failed: false,
         next_slot: 0,
+        source_hints: Vec::new(),
     };
     let output = compiler.rewrite_range(0, source.len(), false).0;
     if compiler.diagnostics.items.is_empty() && !compiler.failed {
-        Ok(output)
+        Ok((output, compiler.source_hints))
     } else {
         Err(compiler.diagnostics.items)
     }
+}
+
+/// Compiles source with a base path for `css!` file resolution, returning the
+/// generated Rust together with a deterministic source map, module declarations,
+/// and embedded styles.
+pub fn compile_artifact_at(
+    source: &str,
+    file: &str,
+    base: Option<&Path>,
+    target: Target,
+) -> Result<CompileArtifact, Vec<Diagnostic>> {
+    // Scan for css! directives and module declarations first
+    let scan = directives::scan_top_level(source, file, base);
+
+    // Propagate diagnostics from scan (syntax errors, position errors)
+    if !scan.diagnostics.is_empty() {
+        return Err(scan.diagnostics);
+    }
+
+    // If there are any css! directives, we need base to read the files
+    if !scan.css_directives.is_empty() && base.is_none() {
+        return Err(vec![Diagnostic::at(
+            file,
+            source,
+            scan.css_directives[0].span,
+            "E-CSS-BASE",
+            "css! requires a base path for file resolution; use compile_artifact_at",
+        )]);
+    }
+
+    // Read CSS files (the earlier check guarantees a base path when needed).
+    let mut styles = Vec::new();
+    for dir in &scan.css_directives {
+        let base = base.ok_or_else(|| {
+            vec![Diagnostic::at(
+                file,
+                source,
+                dir.span,
+                "E-CSS-BASE",
+                "css! requires a base path for file resolution; use compile_artifact_at",
+            )]
+        })?;
+        // Check path escape early
+        if dir.literal.starts_with("..")
+            || dir.literal.starts_with('/')
+            || dir.literal.contains("\\")
+        {
+            return Err(vec![Diagnostic::at(
+                file,
+                source,
+                dir.span,
+                "E-CSS-PATH",
+                format!(
+                    "css! path must be relative and within project: {}",
+                    dir.literal
+                ),
+            )]);
+        }
+        let css_path = base.join(&dir.literal);
+        let content = std::fs::read_to_string(&css_path).map_err(|_| {
+            vec![Diagnostic::at(
+                file,
+                source,
+                dir.span,
+                "E-CSS-FILE",
+                format!("could not read CSS file: {}", dir.literal),
+            )]
+        })?;
+        styles.push(StyleEntry {
+            key: normalize_css_key(file, &dir.literal),
+            content,
+            line: dir.line,
+            column: dir.column,
+        });
+    }
+
+    // Rewrite css! directives in the source before compiling
+    let rewritten_source =
+        directives::rewrite_css_directives_with_scan(source, file, base, &styles, &scan)?;
+
+    // Compile the rewritten source
+    let (code, hints) = compile_with_hints(&rewritten_source, file, target)?;
+
+    // Build source map (same as before)
+    let mut source_map = Vec::new();
+    let mut search_from = 0;
+    for (span, generated, kind) in hints {
+        if generated.is_empty() {
+            continue;
+        }
+        let start = if kind == "rust-expression" {
+            let Some(relative) = code[search_from..].find(&generated) else {
+                continue;
+            };
+            let start = search_from + relative;
+            search_from = start + generated.len();
+            start
+        } else {
+            let Some(start) = code.find(&generated) else {
+                continue;
+            };
+            start
+        };
+        let end = start + generated.len();
+        source_map.push(SourceMapEntry {
+            generated_start_line: line_column(&code, start).0,
+            generated_start_column: line_column(&code, start).1,
+            generated_end_line: line_column(&code, end).0,
+            generated_end_column: line_column(&code, end).1,
+            source_file: file.to_owned(),
+            source_start_line: line_column(source, span.start).0,
+            source_start_column: line_column(source, span.start).1,
+            source_end_line: line_column(source, span.end).0,
+            source_end_column: line_column(source, span.end).1,
+            kind: kind.to_owned(),
+        });
+    }
+    source_map.sort_by_key(|entry| {
+        (
+            entry.generated_start_line,
+            entry.generated_start_column,
+            entry.generated_end_line,
+            entry.generated_end_column,
+            entry.kind != "markup",
+        )
+    });
+
+    // Convert module decls to public type
+    let modules = scan
+        .module_decls
+        .into_iter()
+        .map(|m| ModuleDecl {
+            name: m.name,
+            line: m.line,
+            column: m.column,
+        })
+        .collect();
+
+    // Deduplicate styles by key (keep first occurrence)
+    let mut seen = std::collections::BTreeSet::new();
+    let deduped_styles: Vec<StyleEntry> = styles
+        .into_iter()
+        .filter(|s| seen.insert(s.key.clone()))
+        .collect();
+
+    Ok(CompileArtifact {
+        code,
+        source_map,
+        modules,
+        styles: deduped_styles,
+    })
+}
+
+/// Wrapper for backward compatibility: compiles without base path (no css! allowed).
+pub fn compile_artifact(
+    source: &str,
+    file: &str,
+    target: Target,
+) -> Result<CompileArtifact, Vec<Diagnostic>> {
+    compile_artifact_at(source, file, None, target)
+}
+
+fn normalize_css_key(file: &str, literal: &str) -> String {
+    // file is like "src/app.rsx", literal is like "menu.css"
+    // key should be "src/menu.css" (relative to project root with forward slashes)
+    let key = std::path::Path::new(file)
+        .parent()
+        .unwrap_or(std::path::Path::new(""))
+        .join(literal);
+    // Normalize to forward slashes
+    key.to_string_lossy().replace('\\', "/")
+}
+
+fn line_column(source: &str, offset: usize) -> (usize, usize) {
+    let offset = offset.min(source.len());
+    let prefix = &source[..offset];
+    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
+    let column = prefix
+        .rsplit_once('\n')
+        .map(|(_, rest)| rest.chars().count())
+        .unwrap_or_else(|| prefix.chars().count())
+        + 1;
+    (line, column)
 }
 
 struct Compiler<'a> {
@@ -171,6 +418,7 @@ struct Compiler<'a> {
     // builder so marker IDs are unique across nested fragments/components by
     // construction (deterministic depth-first order).
     next_slot: usize,
+    source_hints: Vec<SourceHint>,
 }
 
 #[derive(Default)]
@@ -361,6 +609,8 @@ impl Compiler<'_> {
                                 if self.failed {
                                     break;
                                 }
+                                self.source_hints
+                                    .push((node.span(), generated.clone(), "markup"));
                                 out.push_str(&generated);
                                 i = node.span().end;
                                 expect_expr = false;
@@ -537,7 +787,258 @@ impl Compiler<'_> {
         if self.failed {
             None
         } else {
+            self.source_hints
+                .push((span, code.clone(), "rust-expression"));
             Some((code, markup_count))
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Router and link validation/extraction
+    // -----------------------------------------------------------------
+
+    fn extract_router_routes(&mut self, component: &Component) -> Option<Vec<RouteSpec>> {
+        if let Some(attr) = component.attrs.first() {
+            self.error(
+                attr.span,
+                "E-ROUTE-INVALID-ATTR",
+                format!("`<Router>` does not accept attribute `{}`", attr.name),
+            );
+            self.failed = true;
+            return None;
+        }
+        let mut routes = Vec::new();
+        let mut seen_paths = BTreeSet::new();
+        for child in &component.children {
+            let Node::Component(route) = child else {
+                self.error(
+                    child.span(),
+                    "E-ROUTE-INVALID-CHILD",
+                    "`<Router>` children must be `<Route>` declarations",
+                );
+                self.failed = true;
+                return None;
+            };
+            if !is_route_component(route) {
+                self.error(
+                    child.span(),
+                    "E-ROUTE-INVALID-CHILD",
+                    format!("`<{}>` is not a `<Route>` declaration", route.path),
+                );
+                self.failed = true;
+                return None;
+            }
+            if !route.children.is_empty() {
+                self.error(
+                    route.span,
+                    "E-ROUTE-NESTED",
+                    "nested `<Route>` children are not supported; declare composed paths at one level",
+                );
+                self.failed = true;
+                return None;
+            }
+            let spec = self.extract_route(route)?;
+            if !seen_paths.insert(spec.path.clone()) {
+                self.error(
+                    spec.path_span,
+                    "E-ROUTE-DUPLICATE-PATH",
+                    format!("duplicate route path `{}`", spec.path),
+                );
+                self.failed = true;
+                return None;
+            }
+            routes.push(spec);
+        }
+        for (index, route) in routes.iter().enumerate() {
+            if route.path == "*" && index + 1 < routes.len() {
+                self.error(
+                    route.route_span,
+                    "E-ROUTE-STAR-NOT-LAST",
+                    "the `*` fallback route must be the last `<Route>` child",
+                );
+                self.failed = true;
+                return None;
+            }
+        }
+        Some(routes)
+    }
+
+    fn extract_route(&mut self, route: &Component) -> Option<RouteSpec> {
+        let mut path_attr: Option<&Attr> = None;
+        let mut page_attr: Option<&Attr> = None;
+        let mut scroll_expr = "false".to_owned();
+        let mut guard_expr: Option<String> = None;
+        for attr in &route.attrs {
+            match attr.name.as_str() {
+                "path" => path_attr = Some(attr),
+                "page" => page_attr = Some(attr),
+                "scroll" => match &attr.value {
+                    AttrValue::Static { value } if value == "true" || value == "false" => {
+                        scroll_expr = value.clone();
+                    }
+                    AttrValue::Dynamic { expr_span } => {
+                        let (rewritten, markup_count) = self.rewrite_slot(*expr_span)?;
+                        if markup_count > 0 {
+                            self.error(
+                                *expr_span,
+                                "E-ROUTE-SCROLL-INVALID",
+                                "`scroll` must be a boolean expression",
+                            );
+                            self.failed = true;
+                            return None;
+                        }
+                        scroll_expr = rewritten.trim().to_owned();
+                    }
+                    _ => {
+                        self.error(
+                            attr.span,
+                            "E-ROUTE-SCROLL-INVALID",
+                            "`scroll` must be `true` or `false`",
+                        );
+                        self.failed = true;
+                        return None;
+                    }
+                },
+                "guard" => match &attr.value {
+                    AttrValue::Dynamic { expr_span } => {
+                        let (rewritten, markup_count) = self.rewrite_slot(*expr_span)?;
+                        if markup_count > 0 {
+                            self.error(
+                                *expr_span,
+                                "E-ROUTE-GUARD-INVALID",
+                                "`guard` must be a function path, not markup",
+                            );
+                            self.failed = true;
+                            return None;
+                        }
+                        guard_expr = Some(rewritten.trim().to_owned());
+                    }
+                    _ => {
+                        self.error(
+                            attr.span,
+                            "E-ROUTE-GUARD-INVALID",
+                            "`guard` must be a function path such as `guard={require_auth}`",
+                        );
+                        self.failed = true;
+                        return None;
+                    }
+                },
+                other => {
+                    self.error(
+                        attr.span,
+                        "E-ROUTE-INVALID-ATTR",
+                        format!("`<Route>` does not accept attribute `{other}`"),
+                    );
+                    self.failed = true;
+                    return None;
+                }
+            }
+        }
+        let Some(path_attr) = path_attr else {
+            self.error(
+                route.span,
+                "E-ROUTE-PATH-NOT-STATIC",
+                "`<Route>` requires a static string `path` attribute",
+            );
+            self.failed = true;
+            return None;
+        };
+        let AttrValue::Static { value: path } = &path_attr.value else {
+            self.error(
+                path_attr.span,
+                "E-ROUTE-PATH-NOT-STATIC",
+                "`path` must be a static string literal such as `path=\"/about\"`",
+            );
+            self.failed = true;
+            return None;
+        };
+        if path.is_empty()
+            || (path != "*" && !path.starts_with('/'))
+            || path.contains('?')
+            || path.contains('#')
+        {
+            self.error(
+                path_attr.span,
+                "E-ROUTE-PATH-INVALID",
+                format!("invalid route path `{path}`; use `/path`, `/path/:param`, or `*`"),
+            );
+            self.failed = true;
+            return None;
+        }
+        let Some(page_attr) = page_attr else {
+            self.error(
+                route.span,
+                "E-ROUTE-PAGE-MISSING",
+                "`<Route>` requires a `page={Component}` prop",
+            );
+            self.failed = true;
+            return None;
+        };
+        let AttrValue::Dynamic { expr_span } = &page_attr.value else {
+            self.error(
+                page_attr.span,
+                "E-ROUTE-PAGE-INVALID",
+                "`page` must be a component or function path such as `page={Home}`",
+            );
+            self.failed = true;
+            return None;
+        };
+        let (rewritten, markup_count) = self.rewrite_slot(*expr_span)?;
+        if markup_count > 0 {
+            self.error(
+                *expr_span,
+                "E-ROUTE-PAGE-INVALID",
+                "`page` must be a component or function path, not markup",
+            );
+            self.failed = true;
+            return None;
+        }
+        Some(RouteSpec {
+            path: path.clone(),
+            page: rewritten.trim().to_owned(),
+            scroll: scroll_expr,
+            guard: guard_expr,
+            path_span: path_attr.span,
+            route_span: route.span,
+        })
+    }
+
+    fn extract_link_href(&mut self, component: &Component) -> Option<String> {
+        let mut href: Option<String> = None;
+        for attr in &component.attrs {
+            if attr.name != "href" {
+                self.error(
+                    attr.span,
+                    "E-LINK-INVALID-ATTR",
+                    format!("`<Link>` does not accept attribute `{}`", attr.name),
+                );
+                self.failed = true;
+                return None;
+            }
+            match &attr.value {
+                AttrValue::Static { value } => href = Some(value.clone()),
+                _ => {
+                    self.error(
+                        attr.span,
+                        "E-LINK-HREF-NOT-STATIC",
+                        "`href` must be a static string literal such as `href=\"/about\"`",
+                    );
+                    self.failed = true;
+                    return None;
+                }
+            }
+        }
+        match href {
+            Some(href) => Some(href),
+            None => {
+                self.error(
+                    component.span,
+                    "E-LINK-HREF-NOT-STATIC",
+                    "`<Link>` requires a static string `href` attribute",
+                );
+                self.failed = true;
+                None
+            }
         }
     }
 
@@ -659,10 +1160,18 @@ impl Compiler<'_> {
                     self.client_emit_element(builder, element, &path);
                 }
                 Node::Component(component) => {
-                    let node_index = child_index;
-                    child_index += 2;
-                    let _ = node_index;
-                    self.client_emit_component(builder, component);
+                    if is_link_component(component) {
+                        let node_index = child_index;
+                        child_index += 1;
+                        let mut path = parent_path.to_vec();
+                        path.push(node_index);
+                        self.client_emit_link(builder, component, &path);
+                    } else {
+                        let node_index = child_index;
+                        child_index += 2;
+                        let _ = node_index;
+                        self.client_emit_component(builder, component);
+                    }
                 }
             }
         });
@@ -789,6 +1298,10 @@ impl Compiler<'_> {
     }
 
     fn client_emit_component(&mut self, builder: &mut ClientBuilder, component: &Component) {
+        if is_router_component(component) {
+            self.client_emit_router(builder, component);
+            return;
+        }
         let id = self.next_slot;
         self.next_slot += 1;
         let start_marker = format!("solarix:v1:rs{id}");
@@ -837,6 +1350,69 @@ impl Compiler<'_> {
         ));
     }
 
+    fn client_emit_router(&mut self, builder: &mut ClientBuilder, component: &Component) {
+        let Some(routes) = self.extract_router_routes(component) else {
+            return;
+        };
+        let id = self.next_slot;
+        self.next_slot += 1;
+        let start_marker = format!("solarix:v1:rs{id}");
+        let end_marker = format!("solarix:v1:re{id}");
+        builder
+            .html
+            .push_str(&format!("<!--{start_marker}--><!--{end_marker}-->"));
+        builder.resolutions.push(format!(
+            "let __solarix_rs_{id} = ::solarix_dom::find_marker(&__solarix_root, \"{start_marker}\").unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));"
+        ));
+        builder.resolutions.push(format!(
+            "let __solarix_re_{id} = ::solarix_dom::find_marker(&__solarix_root, \"{end_marker}\").unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));"
+        ));
+        let entries = routes
+            .iter()
+            .map(|route| {
+                let guard = match &route.guard {
+                    Some(expr) => format!("::std::option::Option::Some({expr})"),
+                    None => "::std::option::Option::None".to_owned(),
+                };
+                format!(
+                    "::solarix_dom::router::Route {{ path: {}, page: ({}), scroll: ({}), guard: {} }}",
+                    rust_string_literal(&route.path),
+                    route.page,
+                    route.scroll,
+                    guard
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        builder.actions.push(format!(
+            "::solarix_dom::handle_result(::solarix_dom::range_effect(&__solarix_rs_{id}, &__solarix_re_{id}, move || {{\n    ::solarix_dom::router::render_router(::std::vec![{entries}]).unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error))\n}}));"
+        ));
+    }
+
+    fn client_emit_link(
+        &mut self,
+        builder: &mut ClientBuilder,
+        component: &Component,
+        path: &[usize],
+    ) {
+        let Some(href) = self.extract_link_href(component) else {
+            return;
+        };
+        builder.html.push_str("<a");
+        builder.html.push_str(" href=\"");
+        builder.html.push_str(&escape_attr(&href));
+        builder.html.push('"');
+        let mut handle: Option<String> = None;
+        let el = self.client_element_handle(builder, &mut handle, path);
+        builder.actions.push(format!(
+            "::solarix_dom::listen(&{el}, \"click\", move |__solarix_event| ::solarix_dom::router::handle_link_click({}, &__solarix_event)).unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));",
+            rust_string_literal(&href)
+        ));
+        builder.html.push('>');
+        self.client_emit_nodes(builder, &component.children, path, 0);
+        builder.html.push_str("</a>");
+    }
+
     // -----------------------------------------------------------------
     // SSR code generation
     // -----------------------------------------------------------------
@@ -853,7 +1429,7 @@ impl Compiler<'_> {
         for statement in &builder.statements {
             push_indented(&mut code, statement, 1);
         }
-        code.push_str("    __solarix_html\n}");
+        code.push_str("    ::solarix_ssr::finish_html(__solarix_html)\n}");
         code
     }
 
@@ -986,6 +1562,14 @@ impl Compiler<'_> {
     }
 
     fn ssr_emit_component(&mut self, builder: &mut SsrBuilder, component: &Component) {
+        if is_router_component(component) {
+            self.ssr_emit_router(builder, component);
+            return;
+        }
+        if is_link_component(component) {
+            self.ssr_emit_link(builder, component);
+            return;
+        }
         let component_slot = self.next_slot;
         self.next_slot += 1;
         self.ssr_push(builder, &format!("<!--solarix:v1:rs{component_slot}-->"));
@@ -1024,12 +1608,104 @@ impl Compiler<'_> {
         self.ssr_push(builder, &format!("<!--solarix:v1:re{component_slot}-->"));
     }
 
+    fn ssr_emit_router(&mut self, builder: &mut SsrBuilder, component: &Component) {
+        let Some(routes) = self.extract_router_routes(component) else {
+            return;
+        };
+        let component_slot = self.next_slot;
+        self.next_slot += 1;
+        self.ssr_push(builder, &format!("<!--solarix:v1:rs{component_slot}-->"));
+        let entries = routes
+            .iter()
+            .map(|route| {
+                let guard = match &route.guard {
+                    Some(expr) => format!("::std::option::Option::Some({expr})"),
+                    None => "::std::option::Option::None".to_owned(),
+                };
+                format!(
+                    "::solarix_ssr::Route {{ path: {}, page: || ::solarix_ssr::into_trusted_html(({})()), scroll: ({}), guard: {} }}",
+                    rust_string_literal(&route.path),
+                    route.page,
+                    route.scroll,
+                    guard
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        builder.statements.push(format!(
+            "::solarix_ssr::push_trusted_html(&mut __solarix_html, ::solarix_ssr::render_router(&[{entries}]));"
+        ));
+        self.ssr_push(builder, &format!("<!--solarix:v1:re{component_slot}-->"));
+    }
+
+    fn ssr_emit_link(&mut self, builder: &mut SsrBuilder, component: &Component) {
+        let Some(href) = self.extract_link_href(component) else {
+            return;
+        };
+        self.ssr_push(builder, "<a");
+        self.ssr_push(builder, &format!(" href=\"{}\"", escape_attr(&href)));
+        self.ssr_push(builder, ">");
+        self.ssr_emit_nodes(builder, &component.children);
+        self.ssr_push(builder, "</a>");
+    }
+
     fn emit_markup(&mut self, node: &Node) -> String {
+        // ROUTER_SPEC §5.1: exactly one Router per application root template.
+        if count_router_components(node) > 1 {
+            self.error(
+                node.span(),
+                "E-ROUTE-MULTIPLE-ROUTERS",
+                "an application root may contain only one `<Router>`; move nested routers into page components",
+            );
+            self.failed = true;
+            return String::new();
+        }
         match self.target {
             Target::Client => self.client_fragment(std::slice::from_ref(node)),
             Target::Ssr => self.ssr_fragment(std::slice::from_ref(node)),
         }
     }
+}
+
+#[derive(Clone)]
+struct RouteSpec {
+    path: String,
+    page: String,
+    scroll: String,
+    guard: Option<String>,
+    path_span: Span,
+    route_span: Span,
+}
+
+fn last_component_segment(path: &str) -> &str {
+    path.rsplit("::").next().unwrap_or(path)
+}
+
+fn is_router_component(component: &Component) -> bool {
+    last_component_segment(&component.path) == "Router"
+}
+
+fn count_router_components(node: &Node) -> usize {
+    match node {
+        Node::Element(element) => element.children.iter().map(count_router_components).sum(),
+        Node::Component(component) => {
+            let own = usize::from(is_router_component(component));
+            own + component
+                .children
+                .iter()
+                .map(count_router_components)
+                .sum::<usize>()
+        }
+        _ => 0,
+    }
+}
+
+fn is_route_component(component: &Component) -> bool {
+    last_component_segment(&component.path) == "Route"
+}
+
+fn is_link_component(component: &Component) -> bool {
+    last_component_segment(&component.path) == "Link"
 }
 
 fn push_indented(out: &mut String, text: &str, levels: usize) {

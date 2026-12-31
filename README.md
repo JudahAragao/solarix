@@ -1,6 +1,6 @@
 # Solarix
 
-**Contract:** v0.1.0 · **Targets:** WASM client + native Rust SSR · **Edition:** Rust 2024
+**Released contract:** v0.1.0 · **Development contract:** v0.2.0 · **Targets:** WASM client + native Rust SSR · **Edition:** Rust 2024
 
 Solarix is a web UI library in Rust that compiles **`.rsx`** directly into the **real browser DOM** (via `wasm-bindgen` + `web-sys` in WebAssembly), without Virtual DOM. Its architecture is inspired by **SolidJS**: static HTML is cloned once via `<template>` and fine-grained reactivity (`create_signal` / `create_effect`) updates only the exact node that changed.
 
@@ -27,10 +27,18 @@ These documents resolve the operational contracts while preserving the establish
 | `EVENTS_SPEC.md` | Event options, propagation, cancellation, listener lifecycle |
 | `SSR_HYDRATION_SPEC.md` | SSR/client equivalence, markers, hydration, mismatch recovery |
 | `MEMORY_LIFECYCLE_SPEC.md` | Scope tree, resource ownership, teardown |
+| `DEV_SERVER_SPEC.md` | Development server, watcher, diagnostics, reload and HMR |
+| `ROUTER_SPEC.md` | Client-side router: routes, params, query, navigation, SSR/hydration, dev fallback |
 
 Read in that order. MUST/MUST NOT are normative.
 
-These specs do not add fragments, keyed reconciliation, spread props, `rsx!`, streaming SSR, Suspense, routing, global state, or multithreaded execution.
+The v0.1.0 runtime specs do not add fragments, keyed reconciliation, spread props, `rsx!`, streaming SSR, Suspense, global state, or multithreaded execution. The v0.2.0 client-side router is specified in `ROUTER_SPEC.md`.
+
+The v0.2.0 development contract adds one host-only package, `solarix-cli`, and
+a one-package consumer scaffold. It coordinates
+`.rsx` compilation, native SSR, WASM/`wasm-bindgen` assets, a local HTTP
+server, file watching, browser diagnostics, reload, and root-scoped hot
+replacement. It does not change the runtime guarantees released in v0.1.0.
 
 ## License
 
@@ -50,6 +58,16 @@ rejection. The compiler, runtime, range, SSR and hydration suites remain
 limited to the documented subset. See `IMPLEMENTATION_PLAN.md` and
 `RELEASE_NOTES.md` for the milestone plan and release limitations.
 
+The v0.2.0 development workflow is implemented across the six packages at
+`0.2.0`. The scaffold, watcher, atomic generation pipeline, SSR child
+proxy, `solarix-dev/v1` protocol, browser diagnostics, reload, root HMR,
+production-exclusion, and package/install flows are covered by the repository
+gates (`scripts/verify-v020-e2e.sh`, `scripts/verify-v020-browser-e2e.sh`,
+`scripts/verify-v020-production.sh`, `scripts/verify-v020-release.sh`,
+`scripts/verify-v020-build.sh`, and `scripts/verify-v020-router.sh`).
+The coordinated `0.2.0` release applies to all six packages. The repository
+gates also include a `cargo publish --dry-run` publication rehearsal.
+
 ## Structure
 
 ```
@@ -58,10 +76,65 @@ crates/solarix-dom         # clone_template, DOM navigation, events (web-sys)
 crates/solarix-compiler    # CLI solarix-c: .rsx -> .rs (client + server)
 crates/solarix-ssr         # HTML string generation on the server
 crates/solarix             # meta-crate (re-exports)
+crates/solarix-cli         # v0.2.0 host-only dev tooling
 examples/counter-client    # generated WASM counter vertical slice
 examples/counter-ssr       # generated native SSR vertical slice
 examples/ssr-axum          # ui/server/client workspace layout
+examples/todo-client       # generated WASM iteration/list vertical slice
+examples/form-client       # generated WASM typed-form vertical slice
 ```
+
+## v0.2.0 development workflow
+
+Create a simple one-package application:
+
+```bash
+cargo install solarix-cli --version 0.2.0 --locked
+solarix new my-app
+cd my-app
+cargo run
+```
+
+The generated application owns the compiler/build process, native SSR child,
+WASM assets, local HTTP server, watcher, browser overlay, reload, and
+root-scoped HMR. HMR disposes the old root and mounts the new generation; it
+does not preserve arbitrary signals, props, component identity, list identity,
+or `Children`.
+
+Build the production output with:
+
+```bash
+solarix build
+```
+
+This writes `target/solarix/build/` in the mode from `solarix.toml` (`ssr` by
+default: resolved shell, assets, and the production `solarix-ssr` binary;
+`static`: prerendered document with no binary). The root `index.html` is a
+clean shell — the development server injects its bootstrap at serve time, and
+the build fails with an explicit diagnostic if development tokens remain.
+
+## Client-side router
+
+v0.2.0 includes a client-side router (`ROUTER_SPEC.md`). Declare routes
+natively in `.rsx`:
+
+```rust
+<Router>
+    <Route path="/" page={Home} />
+    <Route path="/about" page={About} />
+    <Route path="/post/:id" page={Post} />
+    <Route path="*" page={NotFound} />
+</Router>
+```
+
+Use `use_params()` for route parameters, `use_query()` for the query string,
+`<Link href="/about">` for navigation, and `navigate("/about")` for
+programmatic navigation. Page swaps dispose the previous page and mount the
+new one; no page state survives a route change.
+
+See `DEV_SERVER_SPEC.md`, `MIGRATION_GUIDE_v0.2.0.md`, and
+`RELEASE_NOTES_v0.2.0.md` for the complete development contract and release
+status.
 
 ## Examples (`.rsx` input)
 
@@ -81,7 +154,7 @@ pub fn Counter() -> DomNode {
 }
 ```
 
-### Text input with two-way binding
+### Text input with explicit event-driven state update
 
 ```rust
 use wasm_bindgen::JsCast;
@@ -159,7 +232,11 @@ pub fn Alert(props: AlertProps) -> DomNode {
 }
 ```
 
-> Note: attributes like `value={...}`, `disabled={...}`, `class={...}` accept any Rust expression inside `{}`. Event handlers (`onClick`, `onInput`, etc.) capture signals with `move` so they outlive the component function.
+> Note: dynamic text uses `Display`; boolean attributes require `bool`; string
+> attributes use displayable values; typed DOM properties use the documented
+> mapping. Event handlers (`onClick`, `onInput`, etc.) capture signals with
+> `move` so they outlive the component function. The example is explicit event
+> handling, not automatic two-way binding.
 
 The compiler emits code that clones a `<template>`, navigates to the exact text node, wraps `{count.get()}` in a `create_effect` and attaches the click directly to the real DOM button. The component runs exactly once; each click updates only that text node.
 

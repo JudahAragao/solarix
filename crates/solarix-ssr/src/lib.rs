@@ -41,10 +41,91 @@ impl TrustedHtml {
     /// Creates an explicitly trusted SSR fragment produced by Solarix's
     /// compiler or another reviewed renderer. Untrusted input must be escaped
     /// with [`escape_text`] or [`escape_attr`] before reaching this boundary.
+    ///
+    /// The generated SSR component return value (`String`) is the compiler's
+    /// trusted output boundary; this constructor is the explicit hand-off for
+    /// reviewed renderers that produce markup directly.
     pub fn from_trusted_string(html: String) -> Self {
         Self(html)
     }
+
+    /// Creates trusted HTML from plain text, escaping markup characters.
+    pub fn from_text(text: &str) -> Self {
+        Self(escape_text(text))
+    }
+
+    /// Borrows the rendered HTML.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Consumes the fragment and returns its rendered HTML.
+    pub fn into_string(self) -> String {
+        self.0
+    }
 }
+
+/// Conversion used by generated SSR page wrappers and the SSR entry point.
+///
+/// A `String` returned by a generated SSR component is already-rendered
+/// compiler output and is treated as trusted at this finalization boundary;
+/// application values must be escaped before they enter component output.
+pub trait IntoTrustedHtml {
+    fn into_trusted_html(self) -> TrustedHtml;
+}
+
+impl IntoTrustedHtml for TrustedHtml {
+    fn into_trusted_html(self) -> TrustedHtml {
+        self
+    }
+}
+
+impl IntoTrustedHtml for String {
+    fn into_trusted_html(self) -> TrustedHtml {
+        TrustedHtml::from_trusted_string(self)
+    }
+}
+
+/// Converts a page output into [`TrustedHtml`].
+pub fn into_trusted_html<O: IntoTrustedHtml>(value: O) -> TrustedHtml {
+    value.into_trusted_html()
+}
+
+/// Conversion used by generated SSR fragments so one `.rsx` source can target
+/// components returning either `String` or [`TrustedHtml`].
+pub trait FromSolarixHtml {
+    fn from_solarix_html(html: String) -> Self;
+}
+
+impl FromSolarixHtml for String {
+    fn from_solarix_html(html: String) -> Self {
+        html
+    }
+}
+
+impl FromSolarixHtml for TrustedHtml {
+    fn from_solarix_html(html: String) -> Self {
+        TrustedHtml::from_trusted_string(html)
+    }
+}
+
+/// Finishes a generated SSR fragment, inferring `String` or `TrustedHtml` from
+/// the component return type.
+pub fn finish_html<O: FromSolarixHtml>(html: String) -> O {
+    O::from_solarix_html(html)
+}
+
+/// Converts a page output into the final HTML string.
+pub fn into_html<O: IntoTrustedHtml>(value: O) -> String {
+    value.into_trusted_html().into_string()
+}
+
+pub mod router;
+
+pub use router::{
+    ROUTER_REDIRECT_LIMIT, Route, current_router_path, match_route, match_routes, parse_query,
+    render_router, render_router_for_path, set_router_path, split_path_query, with_router_path,
+};
 
 pub struct Children {
     html: Option<TrustedHtml>,

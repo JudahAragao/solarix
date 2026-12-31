@@ -38,13 +38,21 @@ Exceeding it aborts the flush with a diagnostic while queued work remains
 queued; a subsequent flush repeats the diagnostic until the offending effect is
 disposed. Work must not be silently dropped.
 
+The default budget is `100_000` effect operations. Native `flush_pending()`
+returns after recording the cycle diagnostic and leaves the queue intact
+(`scheduler_error()` peeks it; `take_scheduler_error()` clears it); it does not
+panic. WASM reports recoverable construction/scheduler errors through the
+development diagnostic bridge (`globalThis.__solarix_scheduler_error`, shown
+as the `E-SCHEDULER-CYCLE` overlay diagnostic by `solarix dev`, with a
+`console.error` fallback) and never recursively flushes.
+
 ## 5. Batch
 
 Nested batches increment depth. Writes enqueue but do not execute while depth > 0. When the outermost batch exits, request one flush. RAII restores depth during unwind. After panic, pending work remains safe or is cancelled under the documented panic policy; scheduler state must never be corrupted.
 
 ## 6. Browser and native adapters
 
-WASM schedules at most one microtask for pending work. A write during a flush does not schedule a nested microtask; the current flush drains it. Native tests expose deterministic `flush_pending()` and queue inspection, without wall-clock timing.
+WASM schedules at most one microtask for pending work. A write during a flush does not schedule a nested microtask; the current flush drains it. Native writes outside a batch flush synchronously; writes inside a batch flush when the outermost batch exits. Native tests expose deterministic `flush_pending()` and queue inspection, without wall-clock timing.
 
 ## 7. Panic policy
 
