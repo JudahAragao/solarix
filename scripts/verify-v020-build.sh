@@ -247,7 +247,7 @@ try:
       hydrateError,
       mountError,
       unchanged: document.querySelector('#app').innerHTML === before,
-      hydrated: document.querySelector('#app').dataset.solarixHydrated,
+      hydrated: document.querySelector('#app').firstElementChild?.dataset.solarixHydrated,
     });
   } catch (error) { done({ fatal: String(error) }); }
 })();""",
