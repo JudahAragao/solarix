@@ -847,7 +847,13 @@ fn scope_dispose_reports_cleanup_panic_and_runs_remaining_cleanups() {
     scope
         .register_cleanup(move || ran_for_cleanup.set(true))
         .expect("register later cleanup");
+    // wasm-bindgen-test's panic hook marks any panic as a test failure even
+    // when catch_unwind handles it; suppress the hook around the intentional
+    // cleanup panic and restore it right after.
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
     let result = scope.dispose();
+    std::panic::set_hook(hook);
     assert!(
         matches!(result, Err(ScopeDisposeError::CleanupPanicked(_))),
         "cleanup panic must be reported: {result:?}"
