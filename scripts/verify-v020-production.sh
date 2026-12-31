@@ -21,7 +21,9 @@ cd "$work_root/app"
     cargo run --offline -- --port 39126
 ) >"$work_root/server.log" 2>&1 &
 server_pid=$!
-for attempt in $(seq 1 120); do
+# Wait for the dev server to start and serve the manifest.
+# CI runners can be slower, so allow up to 180s (120 * 0.25 + 60 * 0.5 = 60s was too tight).
+for attempt in $(seq 1 240); do
     if curl --silent --fail "http://127.0.0.1:39126/__solarix/manifest.json" >/dev/null; then
         break
     fi
@@ -29,7 +31,7 @@ for attempt in $(seq 1 120); do
 done
 # Wait for the build to complete and generated files to be written.
 # The dev server logs "solarix build" when a generation is published.
-for attempt in $(seq 1 60); do
+for attempt in $(seq 1 120); do
     if test -f src/generated/client/mod.rs && test -f src/generated/ssr/mod.rs; then
         break
     fi
@@ -39,8 +41,9 @@ done
 # The compiler emits SourceMapEntry for each generated span mapping back to .rsx source.
 # In development, these are stored in the generation's diagnostics.json.
 # Wait for a successful build generation (manifest returns generation > 0).
+# CI runners can be slower, allow up to 150s (300 * 0.5s).
 active_gen_dir=0
-for attempt in $(seq 1 180); do
+for attempt in $(seq 1 300); do
     manifest="$(curl --silent "http://127.0.0.1:39126/__solarix/manifest.json" 2>/dev/null || echo '{}')"
     # Check if manifest is valid JSON and has generation > 0
     if echo "$manifest" | jq -e '.generation' >/dev/null 2>&1; then

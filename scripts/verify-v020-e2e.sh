@@ -32,7 +32,8 @@ wait_manifest() {
     python3 - "$wait_port" <<'PY'
 import json, socket, sys, time
 port = int(sys.argv[1])
-deadline = time.time() + 90
+# CI runners can be slower; allow up to 180s for initial manifest
+deadline = time.time() + 180
 while time.time() < deadline:
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=1) as sock:

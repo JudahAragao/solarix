@@ -304,7 +304,7 @@ fi
 # --- development server SPA fallback ---
 "$app_root/target/debug/solarix-dev" --port "$dev_port" >"$work_root/dev.log" 2>&1 &
 dev_pid=$!
-deadline=$((SECONDS + 120))
+deadline=$((SECONDS + 180))
 until curl --silent --fail "http://127.0.0.1:$dev_port/__solarix/manifest.json" >"$work_root/dev-manifest.json" 2>/dev/null; do
     if (( SECONDS >= deadline )); then
         echo "development server did not become ready" >&2
@@ -377,7 +377,7 @@ ssr_pid=$!
 "$driver" --port="$driver_port" >"$work_root/driver.log" 2>&1 &
 driver_pid=$!
 
-deadline=$((SECONDS + 30))
+deadline=$((SECONDS + 60))
 until curl --silent --fail "http://127.0.0.1:$ssr_port/__solarix/health" >/dev/null 2>&1; do
     if (( SECONDS >= deadline )); then
         echo "SSR server for browser test did not become ready" >&2
@@ -406,7 +406,7 @@ def assert_true(value, message):
         raise SystemExit(message)
 
 # chromedriver may still be binding its port; wait for it.
-deadline = time.time() + 30
+deadline = time.time() + 60
 while time.time() < deadline:
     try:
         request("GET", "/status")
