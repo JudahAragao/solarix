@@ -867,6 +867,74 @@ fn hydration_state_can_be_consumed_by_key() {
 }
 
 #[wasm_bindgen_test]
+fn failed_hydration_leaves_original_dom_unmarked_and_unduplicated() {
+    // SSR_HYDRATION §5-§8 / AGENTS §9.4: a failed hydration must leave the
+    // server DOM untouched (no second tree), keep the root unhydrated, and
+    // attach no listener before validation completes.
+    let container = fresh_container();
+    let fragment = clone_template(
+        "<div><button>Go</button><!--solarix:v1:rs0--><b>server</b><!--solarix:v1:re0--></div>",
+    )
+    .expect("SSR tree");
+    let root = fragment.first_child().expect("root");
+    let button = root.first_child().expect("button");
+    container.append_child(&fragment).expect("mount");
+    let container_el = container
+        .as_node()
+        .dyn_ref::<Element>()
+        .expect("container element");
+    let original_html = container_el.inner_html();
+    let original_children = container_el.child_element_count();
+    let clicks = Rc::new(Cell::new(0));
+    let clicks_for_render = Rc::clone(&clicks);
+
+    let result = hydrate_existing(&root, move || {
+        let adopted = clone_template_or_throw(
+            "<div><button>Go</button><!--solarix:v1:rs0--><!--solarix:v1:re0--></div>",
+        );
+        let adopted_root = adopted.first_child().expect("adopted root");
+        let adopted_button = adopted_root.first_child().expect("adopted button");
+        listen(&adopted_button, "click", move |_| {
+            clicks_for_render.set(clicks_for_render.get() + 1);
+        })
+        .expect("deferred listener");
+        let start = find_marker(&adopted_root, "solarix:v1:rs0").expect("start marker");
+        let end = find_marker(&adopted_root, "solarix:v1:re0").expect("end marker");
+        assert!(
+            component_range(&start, &end, || {
+                clone_template("<i>client</i>")
+                    .expect("nested client template")
+                    .first_child()
+                    .expect("nested client node")
+            })
+            .is_err()
+        );
+        // Return a different root so the late failure is rejected by the root
+        // transaction without a WASM panic.
+        clone_template("<div></div>").expect("replacement root")
+    });
+    assert!(result.is_err(), "mismatched hydration must fail");
+    assert!(
+        !is_hydrated(root.as_node()),
+        "failed hydration must not mark the server root as hydrated"
+    );
+    assert_eq!(
+        container_el.child_element_count(),
+        original_children,
+        "failed hydration must not duplicate DOM nodes"
+    );
+    assert_eq!(
+        container_el.inner_html(),
+        original_html,
+        "failed hydration must leave the server DOM unchanged"
+    );
+    assert!(container_el.inner_html().contains("<b>server</b>"));
+    dispatch(&button, &make_event("click", true, true));
+    assert_eq!(clicks.get(), 0, "no listener may be active after failure");
+    remove_container(&container);
+}
+
+#[wasm_bindgen_test]
 fn hydration_reports_structured_template_diagnostic() {
     let fragment = clone_template("<div><span>server</span></div>").expect("template");
     let root = fragment.first_child().expect("root");
