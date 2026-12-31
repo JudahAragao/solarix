@@ -380,4 +380,65 @@ mod tests {
         assert_eq!(crate::into_html(String::from("<p>hi</p>")), "<p>hi</p>");
         assert_eq!(crate::into_html(TrustedHtml::from_text("hi")), "hi");
     }
+
+    #[test]
+    fn match_route_composed_paths() {
+        let params = match_route("/post/:id/comments/:cid", "/post/7/comments/9").expect("composed");
+        assert_eq!(params.get("id").map(String::as_str), Some("7"));
+        assert_eq!(params.get("cid").map(String::as_str), Some("9"));
+    }
+
+    #[test]
+    fn match_route_fallback() {
+        assert!(match_route("*", "/anything/else").is_some());
+        assert!(match_route("*", "/very/deep/path").is_some());
+    }
+
+    #[test]
+    fn match_route_no_match_without_fallback() {
+        let patterns = ["/", "/about"];
+        assert!(match_route("/", "/unknown").is_none());
+        assert!(match_route("/about", "/unknown").is_none());
+    }
+
+    #[test]
+    fn match_routes_declaration_order() {
+        // Earlier routes take precedence
+        let patterns = ["/post/:id", "/post/new"];
+        let (index, params) = match_routes("/post/new", &patterns).expect("param first");
+        assert_eq!(index, 0);
+        assert_eq!(params.get("id").map(String::as_str), Some("new"));
+    }
+
+    #[test]
+    fn parse_query_strings_comprehensive() {
+        let query = parse_query("a=1&b=2");
+        assert_eq!(query.get("a"), Some(&"1".to_owned()));
+        assert_eq!(query.get("b"), Some(&"2".to_owned()));
+        
+        let query = parse_query("");
+        assert!(query.is_empty());
+        
+        let query = parse_query("key=value%20with%20spaces");
+        assert_eq!(query.get("key"), Some(&"value with spaces".to_owned()));
+        
+        // Last value wins for duplicate keys (BTreeMap::insert overwrites)
+        let query = parse_query("a=1&a=2");
+        assert_eq!(query.get("a"), Some(&"2".to_owned()));
+    }
+
+    #[test]
+    fn split_path_query_comprehensive() {
+        let (path, query) = split_path_query("/path?a=1&b=2");
+        assert_eq!(path, "/path");
+        assert_eq!(query, "a=1&b=2");
+        
+        let (path, query) = split_path_query("/path");
+        assert_eq!(path, "/path");
+        assert_eq!(query, "");
+        
+        let (path, query) = split_path_query("/?a=1");
+        assert_eq!(path, "/");
+        assert_eq!(query, "a=1");
+    }
 }

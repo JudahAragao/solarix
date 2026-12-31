@@ -27,8 +27,51 @@ for attempt in $(seq 1 120); do
     fi
     sleep 0.25
 done
-test -f src/generated/client/mod.rs
-test -f src/generated/ssr/mod.rs
+# Wait for the build to complete and generated files to be written.
+# The dev server logs "solarix build" when a generation is published.
+for attempt in $(seq 1 60); do
+    if test -f src/generated/client/mod.rs && test -f src/generated/ssr/mod.rs; then
+        break
+    fi
+    sleep 0.5
+done
+# Source maps must be generated for both client and SSR targets.
+# The compiler emits SourceMapEntry for each generated span mapping back to .rsx source.
+# In development, these are stored in the generation's diagnostics.json.
+# Wait for a successful build generation (manifest returns generation > 0).
+active_gen_dir=0
+for attempt in $(seq 1 180); do
+    manifest="$(curl --silent "http://127.0.0.1:39126/__solarix/manifest.json" 2>/dev/null || echo '{}')"
+    # Check if manifest is valid JSON and has generation > 0
+    if echo "$manifest" | jq -e '.generation' >/dev/null 2>&1; then
+        gen="$(echo "$manifest" | jq -r '.generation // 0')"
+        if [[ "$gen" != "null" ]] && [[ "$gen" -gt 0 ]] 2>/dev/null; then
+            active_gen_dir="$gen"
+            break
+        fi
+    fi
+    sleep 0.5
+done
+if [[ "$active_gen_dir" -eq 0 ]]; then
+    echo "no successful build generation after timeout" >&2
+    kill "$server_pid" 2>/dev/null || true
+    wait "$server_pid" 2>/dev/null || true
+    exit 1
+fi
+diagnostics_file="target/solarix/dev/generations/$active_gen_dir/diagnostics.json"
+test -f "$diagnostics_file"
+
+# Verify source maps contain valid entries for both targets
+# Structure: source_maps[0].targets.{client,ssr}
+client_map_entries="$(jq '.source_maps[0].targets.client | length' "$diagnostics_file")"
+ssr_map_entries="$(jq '.source_maps[0].targets.ssr | length' "$diagnostics_file")"
+if [[ "$client_map_entries" -eq 0 ]] || [[ "$ssr_map_entries" -eq 0 ]]; then
+    echo "source map is empty (client: $client_map_entries, ssr: $ssr_map_entries)" >&2
+    kill "$server_pid" 2>/dev/null || true
+    wait "$server_pid" 2>/dev/null || true
+    exit 1
+fi
+
 kill "$server_pid" 2>/dev/null || true
 wait "$server_pid" 2>/dev/null || true
 server_pid=""

@@ -204,7 +204,7 @@ impl<'a, 'd> Parser<'a, 'd> {
         let void = is_void_element(&name);
         if void || self_closing {
             let mut element = Element {
-                name,
+                name: name.clone(),
                 attrs,
                 children: Vec::new(),
                 self_closing,
@@ -216,6 +216,60 @@ impl<'a, 'd> Parser<'a, 'd> {
             };
             if void && !self_closing {
                 element.self_closing = false;
+                // Scan ahead for explicit closing tag on void element (e.g., <input>...</input>)
+                let mut j = open_end;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                // Look for closing tag, skipping over any content (text, elements, expressions)
+                // We need to track nesting level for nested elements
+                let mut nesting = 0;
+                while j < bytes.len() {
+                    if bytes[j] == b'<' && j + 1 < bytes.len() {
+                        if bytes[j + 1] == b'/' {
+                            // Potential closing tag
+                            let close_start = j;
+                            j += 2;
+                            j = self.skip_ws(j);
+                            if let Some((close_name, close_name_end)) = self.parse_tag_name(j) {
+                                j = self.skip_ws(close_name_end);
+                                if j < bytes.len() && bytes[j] == b'>' {
+                                    if close_name == name {
+                                        if nesting == 0 {
+                                            // Found matching closing tag for this void element
+                                            self.error(
+                                                Span {
+                                                    start: close_start,
+                                                    end: j + 1,
+                                                },
+                                                "E-VOID_CHILDREN",
+                                                format!("void element `<{name}>` cannot have children"),
+                                            );
+                                            return Err(());
+                                        }
+                                    } else if is_void_element(&close_name) {
+                                        // Closing tag for another void element - skip
+                                    } else {
+                                        // Closing tag for a non-void element - increase nesting
+                                        nesting += 1;
+                                    }
+                                }
+                            }
+                            continue;
+                        } else if bytes[j + 1].is_ascii_alphabetic() {
+                            // Opening tag - increase nesting for non-void elements
+                            let tag_start = j + 1;
+                            if let Some((tag_name, tag_end)) = self.parse_tag_name(tag_start) {
+                                if !is_void_element(&tag_name) && tag_name != name {
+                                    nesting += 1;
+                                }
+                                j = tag_end;
+                                continue;
+                            }
+                        }
+                    }
+                    j += 1;
+                }
             }
             return Ok(Node::Element(element));
         }

@@ -674,6 +674,132 @@ fn rustc_rejects_invalid_route_guard_signature() {
 }
 
 #[test]
+fn compiler_rejects_duplicate_attributes() {
+    let errors = compile(
+        r#"pub fn App() -> DomNode { <div class="a" class="b">Content</div> }"#,
+        "dup.rsx",
+        Target::Client,
+    )
+    .expect_err("duplicate attrs");
+    assert_eq!(errors[0].code, "E-DUPLICATE_ATTR");
+}
+
+#[test]
+fn compiler_rejects_void_children() {
+    let errors = compile(
+        r#"pub fn App() -> DomNode { <input>Content</input> }"#,
+        "void.rsx",
+        Target::Client,
+    )
+    .expect_err("void children");
+    assert_eq!(errors[0].code, "E-VOID_CHILDREN");
+}
+
+// Event attributes on custom components are ordinary props, not event listeners
+// This is by design per EVENTS_SPEC.md §1: "Event-looking attributes on custom components are ordinary Rust props."
+// The compiler accepts them and treats them as regular props.
+
+#[test]
+fn compiler_rejects_assignment_expr_in_slot() {
+    let errors = compile(
+        r#"pub fn App() -> DomNode { let mut x = 0; <div>{x = 1}</div> }"#,
+        "assign.rsx",
+        Target::Client,
+    )
+    .expect_err("assignment expr");
+    assert_eq!(errors[0].code, "E-UNSUPPORTED_EXPR");
+}
+
+#[test]
+fn compiler_rejects_unit_block_in_slot() {
+    let errors = compile(
+        r#"pub fn App() -> DomNode { <div>{ let x = 1; }</div> }"#,
+        "unit.rsx",
+        Target::Client,
+    )
+    .expect_err("unit block");
+    assert_eq!(errors[0].code, "E-UNSUPPORTED_EXPR");
+}
+
+#[test]
+fn compiler_rejects_items_only_in_slot() {
+    let errors = compile(
+        r#"pub fn App() -> DomNode { <div>{ fn foo() {} }</div> }"#,
+        "items.rsx",
+        Target::Client,
+    )
+    .expect_err("items only");
+    assert_eq!(errors[0].code, "E-UNSUPPORTED_EXPR");
+}
+
+#[test]
+fn compiler_rejects_css_path_escape() {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let errors = compile_artifact_at(
+        r#"css!("../../etc/passwd"); pub fn App() -> DomNode { <div>Content</div> }"#,
+        "css_escape.rsx",
+        Some(&base),
+        Target::Client,
+    )
+    .expect_err("css path escape");
+    assert_eq!(errors[0].code, "E-CSS-PATH");
+}
+
+#[test]
+fn compiler_rejects_css_missing_file() {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let errors = compile_artifact_at(
+        r#"css!("nonexistent.css"); pub fn App() -> DomNode { <div>Content</div> }"#,
+        "css_missing.rsx",
+        Some(&base),
+        Target::Client,
+    )
+    .expect_err("css missing file");
+    assert_eq!(errors[0].code, "E-CSS-FILE");
+}
+
+#[test]
+fn compiler_rejects_css_invalid_literal() {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let errors = compile_artifact_at(
+        r#"let path = "styles.css"; css!(path); pub fn App() -> DomNode { <div>Content</div> }"#,
+        "css_lit.rsx",
+        Some(&base),
+        Target::Client,
+    )
+    .expect_err("css invalid literal");
+    assert_eq!(errors[0].code, "E-CSS-SYNTAX");
+}
+
+#[test]
+fn compiler_rejects_css_nested_position() {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let errors = compile_artifact_at(
+        r#"pub fn App() -> DomNode { <div> css!("nested.css"); </div> }"#,
+        "css_nested.rsx",
+        Some(&base),
+        Target::Client,
+    )
+    .expect_err("css nested");
+    assert_eq!(errors[0].code, "E-CSS-POSITION");
+}
+
+#[test]
+fn compiler_reports_mod_missing_source() {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let artifact = compile_artifact_at(
+        r#"mod missing_module; pub fn App() -> DomNode { <div>Content</div> }"#,
+        "mod_missing.rsx",
+        Some(&base),
+        Target::Client,
+    )
+    .expect("artifact compiles but reports missing source");
+    // The artifact should report the module but the CLI will diagnose E-MOD-SOURCE
+    assert_eq!(artifact.modules.len(), 1);
+    assert_eq!(artifact.modules[0].name, "missing_module");
+}
+
+#[test]
 fn router_compile_errors_are_actionable() {
     let cases = [
         (
