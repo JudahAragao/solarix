@@ -383,7 +383,8 @@ mod tests {
 
     #[test]
     fn match_route_composed_paths() {
-        let params = match_route("/post/:id/comments/:cid", "/post/7/comments/9").expect("composed");
+        let params =
+            match_route("/post/:id/comments/:cid", "/post/7/comments/9").expect("composed");
         assert_eq!(params.get("id").map(String::as_str), Some("7"));
         assert_eq!(params.get("cid").map(String::as_str), Some("9"));
     }
@@ -415,13 +416,13 @@ mod tests {
         let query = parse_query("a=1&b=2");
         assert_eq!(query.get("a"), Some(&"1".to_owned()));
         assert_eq!(query.get("b"), Some(&"2".to_owned()));
-        
+
         let query = parse_query("");
         assert!(query.is_empty());
-        
+
         let query = parse_query("key=value%20with%20spaces");
         assert_eq!(query.get("key"), Some(&"value with spaces".to_owned()));
-        
+
         // Last value wins for duplicate keys (BTreeMap::insert overwrites)
         let query = parse_query("a=1&a=2");
         assert_eq!(query.get("a"), Some(&"2".to_owned()));
@@ -432,11 +433,11 @@ mod tests {
         let (path, query) = split_path_query("/path?a=1&b=2");
         assert_eq!(path, "/path");
         assert_eq!(query, "a=1&b=2");
-        
+
         let (path, query) = split_path_query("/path");
         assert_eq!(path, "/path");
         assert_eq!(query, "");
-        
+
         let (path, query) = split_path_query("/?a=1");
         assert_eq!(path, "/");
         assert_eq!(query, "a=1");

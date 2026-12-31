@@ -243,7 +243,9 @@ impl<'a, 'd> Parser<'a, 'd> {
                                                     end: j + 1,
                                                 },
                                                 "E-VOID_CHILDREN",
-                                                format!("void element `<{name}>` cannot have children"),
+                                                format!(
+                                                    "void element `<{name}>` cannot have children"
+                                                ),
                                             );
                                             return Err(());
                                         }
