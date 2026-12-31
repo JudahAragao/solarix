@@ -357,7 +357,7 @@ wait "$dev_pid" 2>/dev/null || true
 dev_pid=""
 
 # --- no development material in build output ---
-if grep -rlE 'solarix-dev/v1|__SOLARIX_HMR__|__SOLARIX_RELOAD__|__SOLARIX_GENERATION__|__SOLARIX_STATE__|solarix-dev-overlay|new WebSocket' "$build"; then
+if grep -rlE 'solarix-dev/v1|__SOLARIX_HMR__|__SOLARIX_RELOAD__|__SOLARIX_GENERATION__|__solarix-state|solarix-dev-overlay|new WebSocket' "$build"; then
     echo "development material leaked into the build output" >&2
     exit 1
 fi
