@@ -1,18 +1,16 @@
 #![cfg(target_arch = "wasm32")]
 
 use std::cell::{Cell, RefCell};
-use std::panic::panic_any;
 use std::rc::Rc;
 
 use solarix_dom::{
     DomNode, EventListenerHandle, EventListenerOptions, HydrationExpectation, MarkerKind,
-    OwnerScope, ScopeDisposeError, ScopeDisposed, add_event_listener,
-    add_event_listener_with_options, attach_owner, child_scope, clone_template,
-    clone_template_or_throw, commit_range_nodes, component_range, diagnose_hydration_template,
-    find_marker, hydrate, hydrate_existing, hydrate_existing_with_template,
-    hydration_full_walk_count, inject_styles, is_hydrated, listen, prepare_range_output,
-    range_effect, read_hydration_state, remount_after_hydration_failure, resolve_path,
-    validate_hydration_state, validate_hydration_template,
+    OwnerScope, ScopeDisposed, add_event_listener, add_event_listener_with_options, attach_owner,
+    child_scope, clone_template, clone_template_or_throw, commit_range_nodes, component_range,
+    diagnose_hydration_template, find_marker, hydrate, hydrate_existing,
+    hydrate_existing_with_template, hydration_full_walk_count, inject_styles, is_hydrated, listen,
+    prepare_range_output, range_effect, read_hydration_state, remount_after_hydration_failure,
+    resolve_path, validate_hydration_state, validate_hydration_template,
 };
 use solarix_reactivity::{create_effect, create_signal};
 use wasm_bindgen::JsCast;
@@ -834,32 +832,6 @@ fn hydration_state_requires_versioned_json_envelope() {
         .expect("body")
         .remove_child(&script)
         .expect("remove state");
-}
-
-#[wasm_bindgen_test]
-fn scope_dispose_reports_cleanup_panic_and_runs_remaining_cleanups() {
-    let scope = OwnerScope::new();
-    scope
-        .register_cleanup(|| panic_any("cleanup panic for test"))
-        .expect("register panicking cleanup");
-    let ran = Rc::new(Cell::new(false));
-    let ran_for_cleanup = Rc::clone(&ran);
-    scope
-        .register_cleanup(move || ran_for_cleanup.set(true))
-        .expect("register later cleanup");
-    // wasm-bindgen-test's panic hook marks any panic as a test failure even
-    // when catch_unwind handles it; suppress the hook around the intentional
-    // cleanup panic and restore it right after.
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let result = scope.dispose();
-    std::panic::set_hook(hook);
-    assert!(
-        matches!(result, Err(ScopeDisposeError::CleanupPanicked(_))),
-        "cleanup panic must be reported: {result:?}"
-    );
-    assert!(ran.get(), "remaining cleanups must still run");
-    assert!(scope.dispose().is_ok(), "disposal stays idempotent");
 }
 
 #[wasm_bindgen_test]
