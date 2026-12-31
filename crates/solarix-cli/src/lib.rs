@@ -17,7 +17,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use solarix_compiler::{CompileArtifact, Diagnostic, SourceMapEntry, Target, compile_artifact};
+use solarix_compiler::{CompileArtifact, Diagnostic, SourceMapEntry};
 use wasm_bindgen_cli_support::Bindgen;
 
 mod tree;
@@ -754,7 +754,7 @@ fn run_build(args: &mut impl Iterator<Item = String>) -> Result<(), DevError> {
     // Compile the `.rsx` sources into the generated Rust files, exactly as the
     // development supervisor does, so the build is self-contained.
     let source_path = root.join(&config.source);
-    let source = fs::read_to_string(&source_path).map_err(|error| {
+    let _source = fs::read_to_string(&source_path).map_err(|error| {
         DevError::Diagnostics(vec![DiagnosticMessage {
             phase: "build".into(),
             code: "E-SOURCE-READ".into(),
@@ -770,21 +770,111 @@ fn run_build(args: &mut impl Iterator<Item = String>) -> Result<(), DevError> {
         }])
     })?;
     let source_file = config.source.to_string_lossy().replace('\\', "/");
-    let client = compile_artifact(&source, &source_file, Target::Client)
-        .map_err(|items| compiler_diagnostics(items, 0))?;
-    let ssr = compile_artifact(&source, &source_file, Target::Ssr)
-        .map_err(|items| compiler_diagnostics(items, 0))?;
+    let tree = compile_tree(&root, &config, 0)?;
+    // The tree contains the generated units; write them to the expected locations.
+    // The entry point is written to mod.rs in each target directory.
+    for unit in &tree.units {
+        let gen_relative = if unit.relative == source_file {
+            "mod.rs".to_owned()
+        } else if unit.relative.ends_with("/mod.rsx") {
+            let stem = unit.relative.trim_end_matches("/mod.rsx");
+            format!("{}/mod.rs", stem)
+        } else {
+            let stem = unit.relative.trim_end_matches(".rsx");
+            format!("{}.rs", stem)
+        };
+        let client_gen_path = root.join("src/generated/client").join(&gen_relative);
+        let ssr_gen_path = root.join("src/generated/ssr").join(&gen_relative);
+        fs::create_dir_all(client_gen_path.parent().unwrap())?;
+        fs::create_dir_all(ssr_gen_path.parent().unwrap())?;
+        atomic_write(&client_gen_path, unit.client.code.as_bytes())?;
+        atomic_write(&ssr_gen_path, unit.ssr.code.as_bytes())?;
+    }
+    // Also write the shared styles module.
+    fn escape_rust_string(s: &str) -> String {
+        let mut out = String::with_capacity(s.len() + 4);
+        out.push('"');
+        for ch in s.chars() {
+            match ch {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                '\0' => out.push_str("\\0"),
+                c if c.is_control() => {
+                    out.push_str(&format!("\\u{{{:04x}}}", c as u32));
+                }
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+        out
+    }
+    let styles_entries: Vec<String> = tree
+        .styles
+        .iter()
+        .map(|(key, content)| format!("    ({:?}, {:?}),", key, escape_rust_string(content)))
+        .collect();
+    let styles_rs_content = format!(
+        "#[allow(dead_code)]\npub static SOLARIX_STYLES: &[(&str, &str)] = &[\n{}\n];\n",
+        styles_entries.join("\n")
+    );
     atomic_write(
-        &root.join("src/generated/app_client.rs"),
-        client.code.as_bytes(),
+        &root.join("src/generated/styles.rs"),
+        styles_rs_content.as_bytes(),
     )?;
-    atomic_write(&root.join("src/generated/app_ssr.rs"), ssr.code.as_bytes())?;
+
+    // Collect source maps for all units
+    let ssr_maps: Vec<(String, &[SourceMapEntry])> = tree
+        .units
+        .iter()
+        .map(|unit| {
+            let gen_relative = if unit.relative == source_file {
+                "mod.rs".to_owned()
+            } else if unit.relative.ends_with("/mod.rsx") {
+                let stem = unit.relative.trim_end_matches("/mod.rsx");
+                format!("{}/mod.rs", stem)
+            } else {
+                let stem = unit.relative.trim_end_matches(".rsx");
+                format!("{}.rs", stem)
+            };
+            let ssr_gen_path = format!("src/generated/ssr/{}", gen_relative);
+            (ssr_gen_path, unit.ssr.source_map.as_slice())
+        })
+        .collect();
+    let ssr_map_refs: Vec<(&str, &[SourceMapEntry])> = ssr_maps
+        .iter()
+        .map(|(path, map)| (path.as_ref(), *map))
+        .collect();
+
+    let client_maps: Vec<(String, &[SourceMapEntry])> = tree
+        .units
+        .iter()
+        .map(|unit| {
+            let gen_relative = if unit.relative == source_file {
+                "mod.rs".to_owned()
+            } else if unit.relative.ends_with("/mod.rsx") {
+                let stem = unit.relative.trim_end_matches("/mod.rsx");
+                format!("{}/mod.rs", stem)
+            } else {
+                let stem = unit.relative.trim_end_matches(".rsx");
+                format!("{}.rs", stem)
+            };
+            let client_gen_path = format!("src/generated/client/{}", gen_relative);
+            (client_gen_path, unit.client.source_map.as_slice())
+        })
+        .collect();
+    let client_map_refs: Vec<(&str, &[SourceMapEntry])> = client_maps
+        .iter()
+        .map(|(path, map)| (path.as_ref(), *map))
+        .collect();
 
     run_cargo_build(
         &root,
         &["build", "--release", "--bin", "solarix-ssr"],
         "SSR release build",
-        &[("src/generated/app_ssr.rs", ssr.source_map.as_slice())],
+        &ssr_map_refs,
         0,
     )?;
     ensure_wasm_target(0)?;
@@ -798,7 +888,7 @@ fn run_build(args: &mut impl Iterator<Item = String>) -> Result<(), DevError> {
             "wasm32-unknown-unknown",
         ],
         "WASM release build",
-        &[("src/generated/app_client.rs", client.source_map.as_slice())],
+        &client_map_refs,
         0,
     )?;
     verify_wasm_bindgen_version(&root, 0)?;
@@ -4356,6 +4446,7 @@ mod tests {
 
     #[test]
     fn scaffold_app_source_generates_warning_free_rust() {
+        use solarix_compiler::{Target, compile_artifact};
         let root = temp_dir("scaffold-warnings");
         scaffold_at(&root, false).expect("scaffold");
         let source = fs::read_to_string(root.join("src/app.rsx")).expect("read app.rsx");
