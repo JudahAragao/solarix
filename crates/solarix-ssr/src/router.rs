@@ -397,7 +397,7 @@ mod tests {
 
     #[test]
     fn match_route_no_match_without_fallback() {
-        let patterns = ["/", "/about"];
+        // match_route returns None when no pattern matches (no fallback "*")
         assert!(match_route("/", "/unknown").is_none());
         assert!(match_route("/about", "/unknown").is_none());
     }
