@@ -38,7 +38,7 @@ python3 - "$app_root/src" <<'PY'
 import pathlib, sys
 src = pathlib.Path(sys.argv[1])
 (src / "app.css").write_text(".menu { color: red; }\n")
-(src / "menu.rsx").write_text('''pub struct MenuProps {}\n\npub fn Menu(_props: MenuProps) -> crate::AppRoot {\n    <nav class="menu">Menu</nav>\n}\n''')
+(src / "menu.rsx").write_text('''pub struct MenuProps {}\n\npub fn Menu(_props: MenuProps) -> super::AppRoot {\n    <nav class="menu">Menu</nav>\n}\n''')
 (src / "app.rsx").write_text(r'''css!("app.css");
 mod menu;
 use menu::{Menu, MenuProps};
