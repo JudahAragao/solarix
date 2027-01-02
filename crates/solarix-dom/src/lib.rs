@@ -2459,6 +2459,8 @@ impl std::error::Error for ScopeDisposeError {}
 
 struct ScopeInner {
     disposed: bool,
+    parent: Option<Weak<RefCell<ScopeInner>>>,
+    contexts: Vec<(usize, Rc<dyn Any>)>,
     children: Vec<OwnerScope>,
     effects: Vec<EffectHandle>,
     hydration_effects: Vec<EffectHandle>,
@@ -2477,6 +2479,7 @@ impl Drop for ScopeInner {
         }
         self.disposed = true;
         let children = std::mem::take(&mut self.children);
+        let contexts = std::mem::take(&mut self.contexts);
         let listeners = std::mem::take(&mut self.listeners);
         let effects = std::mem::take(&mut self.effects);
         let hydration_effects = std::mem::take(&mut self.hydration_effects);
@@ -2486,6 +2489,7 @@ impl Drop for ScopeInner {
         for child in children {
             let _ = catch_unwind(AssertUnwindSafe(|| child.dispose()));
         }
+        drop(contexts);
         for listener in listeners {
             let _ = catch_unwind(AssertUnwindSafe(|| listener.dispose()));
         }
@@ -2542,6 +2546,8 @@ impl OwnerScope {
     pub fn new() -> Self {
         Self(Rc::new(RefCell::new(ScopeInner {
             disposed: false,
+            parent: None,
+            contexts: Vec::new(),
             children: Vec::new(),
             effects: Vec::new(),
             hydration_effects: Vec::new(),
@@ -2589,6 +2595,7 @@ impl OwnerScope {
             return Err(ScopeDisposed);
         }
         let child = OwnerScope::new();
+        child.0.borrow_mut().parent = Some(Rc::downgrade(&self.0));
         inner.children.push(child.clone());
         Ok(child)
     }
@@ -2667,6 +2674,40 @@ impl OwnerScope {
         Ok(())
     }
 
+    /// Stores a context value in this scope. The value is dropped when the
+    /// scope is disposed and is visible to descendant scopes through
+    /// [`OwnerScope::context_value`].
+    pub fn set_context(&self, id: usize, value: Rc<dyn Any>) -> Result<(), ScopeDisposed> {
+        let mut inner = self.0.borrow_mut();
+        if inner.disposed {
+            return Err(ScopeDisposed);
+        }
+        inner.contexts.push((id, value));
+        Ok(())
+    }
+
+    /// Looks up a context value in this scope and then in its ancestors.
+    pub fn context_value<T: Clone + 'static>(&self, id: usize) -> Option<T> {
+        let mut current = Some(self.0.clone());
+        while let Some(scope) = current {
+            let (found, parent) = {
+                let inner = scope.borrow();
+                let found = inner
+                    .contexts
+                    .iter()
+                    .rev()
+                    .find(|(context_id, _)| *context_id == id)
+                    .and_then(|(_, value)| value.downcast_ref::<T>().cloned());
+                (found, inner.parent.clone())
+            };
+            if found.is_some() {
+                return found;
+            }
+            current = parent.and_then(|weak| weak.upgrade());
+        }
+        None
+    }
+
     /// Installs this scope as the current owner for the lifetime of the
     /// returned guard.
     ///
@@ -2718,7 +2759,15 @@ impl OwnerScope {
     /// returns the first failure, if any. Later calls do nothing and return
     /// `Ok(())`.
     pub fn dispose(&self) -> Result<(), ScopeDisposeError> {
-        let (children, listeners, effects, hydration_effects, deferred_listeners, cleanups) = {
+        let (
+            children,
+            contexts,
+            listeners,
+            effects,
+            hydration_effects,
+            deferred_listeners,
+            cleanups,
+        ) = {
             let mut inner = self.0.borrow_mut();
             if inner.disposed {
                 return Ok(());
@@ -2726,6 +2775,7 @@ impl OwnerScope {
             inner.disposed = true;
             (
                 std::mem::take(&mut inner.children),
+                std::mem::take(&mut inner.contexts),
                 std::mem::take(&mut inner.listeners),
                 std::mem::take(&mut inner.effects),
                 std::mem::take(&mut inner.hydration_effects),
@@ -2766,6 +2816,7 @@ impl OwnerScope {
                 }
             }
         }
+        drop(contexts);
         for effect in effects {
             if let Err(payload) = catch_unwind(AssertUnwindSafe(|| effect.dispose())) {
                 record(
@@ -2822,6 +2873,13 @@ fn record_cleanup_error(
     {
         *first_error = Some(error);
     }
+}
+
+/// Installs a context value in `scope` for generated provider code.
+pub fn install_context(scope: &OwnerScope, id: usize, value: Rc<dyn Any>) -> Result<(), JsValue> {
+    scope
+        .set_context(id, value)
+        .map_err(|_| dom_error("context provider scope is disposed"))
 }
 
 /// RAII guard that restores the previously installed owner scope on drop.

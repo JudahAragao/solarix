@@ -464,15 +464,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "solarix-compiler"
-version = "0.2.0"
+name = "solarix"
+version = "0.3.0"
+dependencies = [
+ "solarix-dom",
+ "solarix-macros",
+ "solarix-reactivity",
+ "solarix-ssr",
+]
 
 [[package]]
 name = "solarix-dom"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "js-sys",
  "solarix-reactivity",
+ "solarix-ssr",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -482,7 +489,6 @@ name = "solarix-example-client"
 version = "0.1.0"
 dependencies = [
  "js-sys",
- "solarix-compiler",
  "solarix-dom",
  "solarix-example-server",
  "solarix-example-ui",
@@ -505,22 +511,30 @@ dependencies = [
 name = "solarix-example-ui"
 version = "0.1.0"
 dependencies = [
- "solarix-compiler",
+ "solarix",
  "solarix-dom",
  "solarix-reactivity",
  "solarix-ssr",
 ]
 
 [[package]]
+name = "solarix-macros"
+version = "0.3.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+]
+
+[[package]]
 name = "solarix-reactivity"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "wasm-bindgen",
 ]
 
 [[package]]
 name = "solarix-ssr"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",

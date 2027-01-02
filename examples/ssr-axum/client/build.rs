@@ -3,46 +3,22 @@ use std::fs;
 use std::path::PathBuf;
 
 fn main() {
-    println!("cargo:rerun-if-changed=../ui/src/page.rsx");
+    println!("cargo:rerun-if-changed=../ui/src/page.rs");
     println!("cargo:rerun-if-changed=../client/src/lib.rs");
 
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
 
-    // Generate SSR fixture for the server crate to embed.
     let ssr_html = solarix_example_server::render_page();
-    fs::write(out_dir.join("ssr_page.html"), &ssr_html)
-        .expect("write SSR page fixture");
+    fs::write(out_dir.join("ssr_page.html"), &ssr_html).expect("write SSR page fixture");
 
-    // -----------------------------------------------------------------
-    // Generate the hydration template from the actual SSR output. Text slots
-    // receive their dedicated placeholder text node. Dynamic ranges are empty
-    // in the static template, while component ranges retain their static root
-    // structure and recursively normalized child ranges.
-    // -----------------------------------------------------------------
-    let rsx_source = fs::read_to_string("../ui/src/page.rsx")
-        .expect("read page.rsx");
-
-    let client_output = solarix_compiler::compile(&rsx_source, "page.rsx", solarix_compiler::Target::Client)
-        .expect("compile page.rsx for client");
-
-    let component_ids = marker_ids_after(&client_output, "component_range(&__solarix_rs_");
+    // Each `rsx!` template has its own slot ID space. The root page template
+    // has one child component (`Shell`) at slot 0. Component ranges retain
+    // their static root structure; dynamic ranges inside the component
+    // template are emptied.
+    let component_ids = vec!["0".to_owned()];
     let page_template = normalize_ssr_template(&ssr_html, &component_ids);
     fs::write(out_dir.join("page_template.html"), page_template)
         .expect("write generated hydration template");
-}
-
-fn marker_ids_after(source: &str, needle: &str) -> Vec<String> {
-    let mut ids = Vec::new();
-    let mut rest = source;
-    while let Some(index) = rest.find(needle) {
-        let after = &rest[index + needle.len()..];
-        let id: String = after.chars().take_while(char::is_ascii_digit).collect();
-        if !id.is_empty() && !ids.contains(&id) {
-            ids.push(id);
-        }
-        rest = after;
-    }
-    ids
 }
 
 fn normalize_ssr_template(source: &str, component_ids: &[String]) -> String {
@@ -72,15 +48,19 @@ fn normalize_segment(source: &str, component_ids: &[String]) -> String {
             continue;
         }
         if let Some(id) = marker.strip_prefix("solarix:v1:rs") {
+            let start_marker = format!("<!--solarix:v1:rs{id}-->");
             let end_marker = format!("<!--solarix:v1:re{id}-->");
             let content_start = marker_end;
-            let Some(end_relative) = source[content_start..].find(&end_marker) else {
-                panic!("range marker {marker} has no end marker");
-            };
-            let content_end = content_start + end_relative;
+            let content_end = find_matching_range_end(source, content_start, &start_marker, &end_marker)
+                .unwrap_or_else(|| panic!("range marker {marker} has no end marker"));
             output.push_str(&source[start..marker_end]);
-            if component_ids.iter().any(|component_id| component_id == id) {
-                output.push_str(&normalize_segment(&source[content_start..content_end], component_ids));
+            if component_ids.iter().any(|component| component == id) {
+                // Inside a component template IDs belong to that component's
+                // own template; this example has no nested child components.
+                output.push_str(&normalize_segment(
+                    &source[content_start..content_end],
+                    &[],
+                ));
             }
             output.push_str(&end_marker);
             cursor = content_end + end_marker.len();
@@ -91,4 +71,31 @@ fn normalize_segment(source: &str, component_ids: &[String]) -> String {
     }
     output.push_str(&source[cursor..]);
     output
+}
+
+fn find_matching_range_end(
+    source: &str,
+    mut cursor: usize,
+    start_marker: &str,
+    end_marker: &str,
+) -> Option<usize> {
+    let mut depth = 1usize;
+    loop {
+        let next_start = source[cursor..].find(start_marker).map(|offset| cursor + offset);
+        let next_end = source[cursor..].find(end_marker).map(|offset| cursor + offset);
+        match (next_start, next_end) {
+            (Some(start), Some(end)) if start < end => {
+                depth += 1;
+                cursor = start + start_marker.len();
+            }
+            (_, Some(end)) => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(end);
+                }
+                cursor = end + end_marker.len();
+            }
+            (_, None) => return None,
+        }
+    }
 }

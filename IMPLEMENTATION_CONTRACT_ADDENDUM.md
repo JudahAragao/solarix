@@ -272,3 +272,40 @@ Scaffold `include!` paths change:
   with style in head, client hydrates cleanly; editing `menu.css` triggers
   new generation; `solarix build` produces `target/solarix/build/index.html`
   with style tag.
+
+
+## 6. v0.3.0 — `rsx!` proc macro
+
+The v0.3.0 branch replaces `.rsx` file compilation with the `rsx!`
+procedural macro while preserving the v0.1.0 runtime contract.
+
+1. **Authoring**: markup is written inside `rsx! { ... }` in ordinary `.rs`
+   files. `solarix-macros` generates client and SSR Rust inline via `#[cfg]`
+   branches. `rustc` remains the Rust compiler; the macro is not a Rust parser.
+2. **Legacy tools removed**: `.rsx` compilation, `css!`, `.rsx` module
+   pre-passes, the `solarix-c` binary, and the `solarix-compiler` crate are
+   removed. The CLI owns the small mirrored-source artifact types it needs.
+3. **Slot IDs and markers**: deterministic depth-first `solarix:v1:*` IDs are
+   assigned per `rsx!` invocation (component template), with identical marker
+   sequences for client and SSR codegen. Nested component templates have their
+   own ID spaces; hydration remains strict and root-scoped.
+4. **CLI**: `solarix new`/`init` scaffold `src/app.rs` with `rsx!` and
+   `source = "src/app.rs"`; the watcher observes `.rs` and `.css`; the tree
+   pass mirrors `.rs` sources and discovers native `mod name;` declarations.
+   No `solarix-c` binary or compiler crate exists.
+5. **`SpreadProps`**: opt-in trait in `solarix::props`. `{...props}` on a
+   native element emits a call to `::solarix::spread_props`; component prop
+   spreading is not supported.
+6. **Context/store**: `createContext`/`useContext` are owner/provider-scoped
+   (no global registry, no `Send`/`Sync`), with default fallback when no
+   provider is active. The client stores provider values in the provider's
+   `OwnerScope` and drops them on disposal; SSR uses an RAII provider guard.
+   `<ctx.Provider value={...}>` is the provider component form.
+   `createStore` is a thin alias over `create_signal`.
+7. **Out of scope**: fragments, keyed reconciliation, Suspense/streaming SSR,
+   granular hydration, event delegation, native desktop/mobile, `Send`/`Sync`,
+   automatic field-expanding prop spreading.
+8. **Release**: all six packages release as coordinated `0.3.0`.
+
+The complete v0.3.0 release gates must pass before publication. Existing v0.2.0
+`.rsx` workflows are superseded; see `MIGRATION_GUIDE_v0.3.0.md`.

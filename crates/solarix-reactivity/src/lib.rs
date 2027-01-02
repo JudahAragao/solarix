@@ -813,6 +813,32 @@ mod tests {
     use std::rc::Rc;
 
     #[test]
+    fn context_default_when_no_provider() {
+        let ctx = createContext("default".to_owned());
+        assert_eq!(useContext(&ctx), "default");
+    }
+
+    #[test]
+    fn context_provider_scopes_value_and_restores_after_drop() {
+        let ctx = createContext(0_i32);
+        assert_eq!(useContext(&ctx), 0);
+        let value = ctx.provide(7, || {
+            assert_eq!(useContext(&ctx), 7);
+            ctx.provide(9, || useContext(&ctx))
+        });
+        assert_eq!(value, 9);
+        assert_eq!(useContext(&ctx), 0);
+    }
+
+    #[test]
+    fn create_store_is_a_signal_alias() {
+        let (read, write) = createStore(5_i32);
+        assert_eq!(read.get(), 5);
+        write.set(6);
+        assert_eq!(read.get(), 6);
+    }
+
+    #[test]
     fn signal_get_set_update() {
         let (read, write) = create_signal(10);
         assert_eq!(read.get(), 10);
@@ -1461,4 +1487,91 @@ mod tests {
         first.dispose();
         second.dispose();
     }
+}
+
+// ---------------------------------------------------------------------------
+// Context (single-threaded, scoped to the active render/provider guard)
+// ---------------------------------------------------------------------------
+
+/// A typed context identity with a default value.
+///
+/// Context values live in the active provider stack; they are not global and
+/// are dropped when the provider guard ends or the owning scope is disposed.
+pub struct Context<T> {
+    id: usize,
+    default: T,
+}
+
+thread_local! {
+    static NEXT_CONTEXT_ID: Cell<usize> = const { Cell::new(1) };
+    static CONTEXT_STACK: RefCell<Vec<(usize, Rc<dyn std::any::Any>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Creates a context with a default value.
+#[allow(non_snake_case)]
+pub fn createContext<T: Clone + 'static>(default: T) -> Context<T> {
+    let id = NEXT_CONTEXT_ID.with(|next| {
+        let id = next.get();
+        next.set(id + 1);
+        id
+    });
+    Context { id, default }
+}
+
+impl<T: Clone + 'static> Context<T> {
+    /// Returns the stable identifier of this context.
+    pub fn id(&self) -> usize {
+        self.id
+    }
+
+    /// Returns the context default value.
+    pub fn default_value(&self) -> T {
+        self.default.clone()
+    }
+
+    /// Installs `value` as the nearest provider for this context while `f`
+    /// runs. The previous binding is restored when `f` returns or unwinds.
+    pub fn provide<R>(&self, value: T, f: impl FnOnce() -> R) -> R {
+        let id = self.id;
+        let boxed: Rc<dyn std::any::Any> = Rc::new(value);
+        CONTEXT_STACK.with(|stack| stack.borrow_mut().push((id, boxed)));
+        let guard = ContextGuard;
+        let result = f();
+        drop(guard);
+        result
+    }
+}
+
+struct ContextGuard;
+
+impl Drop for ContextGuard {
+    fn drop(&mut self) {
+        CONTEXT_STACK.with(|stack| {
+            stack.borrow_mut().pop();
+        });
+    }
+}
+
+/// Reads the nearest provider value for `ctx`, or its default when no
+/// provider is active.
+#[allow(non_snake_case)]
+pub fn useContext<T: Clone + 'static>(ctx: &Context<T>) -> T {
+    let found = CONTEXT_STACK.with(|stack| {
+        stack
+            .borrow()
+            .iter()
+            .rev()
+            .find(|(id, _)| *id == ctx.id)
+            .and_then(|(_, value)| value.downcast_ref::<T>().cloned())
+    });
+    found.unwrap_or_else(|| ctx.default.clone())
+}
+
+/// Creates a store: a thin alias over [`create_signal`].
+///
+/// Field access (`store.field`) reads through the signal in user code; the
+/// runtime adds no hidden global state.
+#[allow(non_snake_case)]
+pub fn createStore<T: Clone + 'static>(value: T) -> (ReadSignal<T>, WriteSignal<T>) {
+    create_signal(value)
 }

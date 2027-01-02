@@ -1,3 +1,5 @@
+> Historical planning document. The v0.3.0 contract replaces `.rsx` files and `solarix-c` with the `rsx!` macro in `.rs` files. See `MIGRATION_GUIDE_v0.3.0.md` and `AGENTS.md` for the current rules.
+
 # Solarix — Implementation Plan
 
 **Version:** `0.1.0` runtime baseline / `0.2.0` development extension
@@ -897,7 +899,7 @@ Dates are intentionally omitted. Milestones are complete only when their exit cr
 - [x] HMR does not claim component, list, signal, memo, prop, or `Children` identity preservation.
 - [x] Failed builds preserve the last known-good application.
 - [x] Development endpoints and diagnostics are excluded from production.
-- [x] Client-side router (`<Router>`, `<Route>`, `<Link>`, params, query, navigation, guards, scroll, SSR/hydration) is implemented and covered by `scripts/verify-v020-router.sh`.
+- [x] Client-side router (`<Router>`, `<Route>`, `<Link>`, params, query, navigation, guards, scroll, SSR/hydration) is implemented and covered by `scripts/verify-v030-router.sh`.
 - [x] Development server and production serving fall back route-like paths to the router.
 - [x] The v0.2.0 release notes and migration guide match the tested behavior.
 

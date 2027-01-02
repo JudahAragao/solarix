@@ -1,44 +1,38 @@
-# Compiler Specification
+# Compiler Specification (v0.3.0 — `rsx!` proc macro)
 
 ## 1. Responsibility
 
-`solarix-compiler` recognizes the constrained markup grammar embedded in Rust expression positions and emits ordinary Rust. It is not a full Rust parser or type checker. Rust expressions should be preserved verbatim; `rustc` validates their syntax, types, visibility, and ownership.
+In v0.3.0 the public markup entry point is the `rsx!` procedural macro in
+`solarix-macros`. It parses JSX-like markup tokens and emits ordinary Rust
+inline during `rustc` compilation. The legacy `.rsx`-to-`.rs` compiler and
+`solarix-c` binary and the `solarix-compiler` crate have been removed from the
+workspace. `rustc` expands `rsx!` and reports diagnostics directly.
 
-## 2. Parsing model
+`rustc` remains the Rust compiler: it validates generated Rust syntax, types,
+visibility, lifetimes, ownership, and borrowing. The macro is not a Rust parser
+and does not type-check Rust expressions.
 
-Use three scanner modes:
+## 2. Input and parsing model
 
-1. **Rust mode:** preserve ordinary Rust source while tracking lexical state and delimiter nesting.
-2. **Markup mode:** parse tag names, attributes, children, closing tags, and self-closing syntax.
-3. **Rust-expression mode:** after `{`, scan to its matching `}` and preserve the exact source slice.
+The macro receives a `TokenStream`. Token trees are reconstructed into a
+markup source string with a conservative token-boundary spacing heuristic
+(whitespace is not present in proc-macro token trees). Markup is parsed only at
+documented expression-start positions:
 
-The compiler MUST NOT interpret every `<` as markup.
+- top level of `rsx! { ... }`;
+- after the keywords `return`, `else`, `if`;
+- after `{`, `(`, `[`, `;`, `,`, `=`, `=>`, `|`.
 
-## 3. Rust/markup boundary
+A nested `rsx! { ... }` invocation inside a slot expression is preserved
+verbatim for `rustc` to expand after the outer macro, and counts as rendered
+range output.
 
-Markup is entered only at a documented expression-start position. For v0.1.0, use a conservative whitelist of expression positions rather than attempting to support every possible Rust grammar location.
+`<` starts markup only when the parser can structurally recognize an opening
+tag. Comparisons, generics, and turbofish outside expression-start positions
+remain Rust. Unresolvable structural ambiguities produce an explicit
+`E-AMBIGUOUS` diagnostic instead of a guess.
 
-The normative whitelist is: immediately after the keywords `return`, `else`, or
-`if`; and immediately after `{`, `(`, `[`, `;`, `,`, `=`, `=>`, or `|` (ignoring
-whitespace and comments). The implementation must keep this list synchronized
-with the scanner; markup outside it remains Rust or receives an ambiguity
-diagnostic.
-
-A `<` begins markup only if:
-- the scanner is in an allowed expression-start position;
-- the following tokens match a valid Solarix tag start;
-- the complete opening element can be structurally parsed;
-- the context is not a Rust comparison, generic argument, turbofish, or continuation of another expression.
-
-Examples such as `a < b`, `Vec::<T>::new()`, generic bounds, and `foo::<A, B>()` remain Rust. The scanner diagnoses only structural ambiguities it can identify, such as an incomplete qualified path or a `<` that has neither a valid markup opening nor a complete Rust path/comparison. If neither interpretation can be proven, emit `E-AMBIGUOUS` instead of guessing; parentheses may be recommended.
-
-## 4. Rust-aware balanced scanner
-
-The scanner MUST handle nested `{}`, `()`, `[]`; normal/raw/byte strings; escaped quotes; char and byte-char literals; lifetimes; line comments; nested block comments; closures; macro token groups; `if/else`; `match`; and generic syntax containing `>`.
-
-Delimiters inside strings/comments are inert. Preserve byte offsets and source spans. Regex-only brace matching is prohibited.
-
-## 5. Grammar
+## 3. Grammar
 
 ```text
 Markup          := Element
@@ -51,92 +45,89 @@ Children        := (Text | RustSlot | Element)*
 RustSlot        := "{" RustExpression "}"
 Attribute       := Name | Name "=" StringLiteral
                  | Name "=" "{" RustExpression "}"
+                 | "{" "..." RustExpression "}"   // spread
 ```
 
-Native tags are lowercase HTML names. Custom components start uppercase; qualified paths such as `ui::Button` are supported. Opening and closing names must match. Void elements cannot have children. Spread syntax is unsupported.
+Native tags are lowercase HTML names. Custom components start uppercase;
+qualified paths such as `ui::Button` are supported. Opening and closing names
+must match. Void elements cannot have children. Fragments (`<>...</>`) and
+multiple roots remain unsupported.
 
-Native attributes and custom props have separate validation paths. Duplicate attributes/props are errors. Event attributes apply only to native elements; event-looking component attributes are ordinary Rust props.
+Spread attributes (`{...props}`) are accepted only on native elements. The
+macro emits a call to `::solarix::spread_props(&props, |name, value| ...)`; the
+value type must implement `solarix::props::SpreadProps`. The macro never
+expands unknown struct fields. Component prop spreading is rejected with
+`E-SPREAD-COMPONENT`.
 
-## 6. AST and source locations
+## 4. AST and diagnostics
 
-Build a small source-located AST with element, component, text, and expression nodes. Every node/attribute has a span. Expression nodes retain their exact original source slice and byte range. The AST does not infer Rust expression types.
+The macro keeps a small source-located AST (element, component, text, slot).
+Spans map reconstructed-source byte offsets back to the original
+`proc_macro2::Span` of the offending token, so errors point to the `.rs` line
+and column. Diagnostics include an error code and message and are emitted with
+`compile_error!` at that span.
 
-## 7. Code generation
+Diagnosed cases include: unclosed tags, mismatched closing tags, duplicate
+attributes/props, void-element children, empty or unsupported expression slots
+(`E-UNSUPPORTED_EXPR`), unterminated slots, unsupported directives
+(`if:`/`for:`), event modifiers, router misuse, invalid paths, multiple roots,
+and invalid spread syntax.
 
-- Slot IDs are sequential, deterministic, and assigned in depth-first source order per component template.
-- Client and SSR use the same traversal and slot-ID algorithm across the whole compilation unit, so the same markup template produces identical marker IDs for both targets.
-- Shared `.rsx` functions should keep one markup body and select the target-aware return type (for example a `#[cfg]`-gated `DomNode` type alias). Duplicating markup in separate client/SSR functions changes the slot sequence and breaks marker parity.
-- Generated code uses fully qualified Solarix paths, not injected wildcard imports.
-- Custom tags generate ordinary Rust function calls plus typed props struct literals; this is generated output, not public syntax.
-- Identical source/options/compiler version produce deterministic output.
+## 5. Code generation
 
-Diagnostics include file, line, column, span, error code, and actionable message. Diagnose malformed/mismatched tags, duplicate attributes, invalid props, unsupported spreads, void-element children, unterminated slots, ambiguous `<`, and unsupported expression result categories.
+- Code generation runs twice from the same reconstructed source: client
+  (`Target::Client`) and SSR (`Target::Ssr`), using the shared traversal.
+- Slot IDs are sequential, deterministic, and assigned depth-first per `rsx!`
+  invocation (per component template). Client and SSR passes reset their
+  counters per invocation and therefore emit the same marker IDs
+  (`solarix:v1:tN`/`teN`/`rsN`/`reN`) for the same template.
+- The emitted expression is a cfg-split block:
+  - `#[cfg(target_arch = "wasm32")]` -> client DOM code producing `DomNode`;
+  - `#[cfg(not(target_arch = "wasm32"))]` -> SSR code producing the component
+    return type (`String` / `TrustedHtml` via `finish_html`).
+- Generated code uses fully qualified paths (`::solarix_dom::...`,
+  `::solarix_ssr::...`, `::solarix::...`), not injected wildcard imports.
+- Components generate ordinary function calls with typed props struct
+  literals. Children use `Children::deferred` on the client and
+  `Children::from_trusted_html` on SSR.
+- `<Router>`, `<Route>`, and `<Link>` are lowered to the existing router
+  runtime calls; a second `<Router>` in one template root is
+  `E-ROUTE-MULTIPLE-ROUTERS`.
+- Identical source produces deterministic output.
 
-Unsupported expression result categories are diagnosed syntactically (code `E-UNSUPPORTED_EXPR`) with a message naming the category. The four categories are exhaustive for v0.1.0:
+## 6. v0.3.0 changes from the `.rsx` compiler
 
-1. **Empty slot** — `{}` (only whitespace or nothing between the braces).
-2. **Top-level assignment expression** — `{ x = y }`, where `=` is at nesting level 0 and is not part of `==`, `=>`, `>=`, `<=`, `!=`, and is not part of a `let`/`mut` declaration. Comparison operators are explicitly excluded.
-3. **Unit-producing block** — the block's last statement ends in `;` with no final expression (`{ let a = 1; }`, `{ foo(); }`).
-4. **Items-only block** — the top level consists solely of item declarations with no final expression (`{ fn f() {} }`, `{ struct S; }`, `{ use x; }`).
+- `.rsx` file compilation, `css!`, and `mod name;` item pre-passes are removed.
+  Authors use native Rust `mod` declarations and `include_str!`/other Rust
+  mechanisms for CSS in their `.rs` sources.
+- `solarix-cli` mirrors `.rs` source files into `src/generated/{client,ssr}/`
+  and discovers native `mod name;` declarations to mirror sibling modules.
+  Diagnostics come from `rustc` against the authored `.rs` lines.
+- There is no `solarix-c` binary or compiler crate; macro expansion
+  happens inside `rustc`.
 
-Type-level result categories (for example, type mismatches, trait bounds) are left to `rustc` per §1. Anything syntactically ambiguous is passed to `rustc` without diagnosis — there are no false positives.
+## 7. Required tests
 
-## 8. Required tests
+- Macro unit tests: tokenizer/codegen shape, invalid markup diagnostics,
+  duplicate attributes, void children, empty slots, router lowering, spread
+  lowering.
+- Determinism: identical client/SSR marker sequence for the same `rsx!` source.
+- Compile-fail fixtures: unclosed tag, mismatched tag, duplicate attribute,
+  empty slot, void element children, `{...props}` without `SpreadProps`.
+- Examples and scaffold compile for both `wasm32-unknown-unknown` and native.
 
-Comparison vs markup; generics/turbofish; nested closures; raw strings with hashes; char vs lifetime; nested comments; macros; `if`/`match`; qualified components; mismatched tags; void elements; duplicate props; deterministic client/SSR IDs; compile-pass and compile-fail fixtures.
 
-The v0.2.0 compiler gate additionally verifies that generated Rust source maps
-preserve the originating `.rsx` file and span for compiler diagnostics and
-remap machine-readable `rustc` diagnostics when the generated location has a
-mapping.
+## v0.3.0 context provider lowering
 
-Full Rust parsing, macro expansion, arbitrary markup positions, fragments, spreads, and automatic ambiguity recovery are deferred.
-
-## 9. v0.2.0 development integration
-
-The compiler remains a deterministic `.rsx` to `.rs` transformation. The
-development server may invoke the compiler library or the `solarix-c` binary,
-but both paths MUST produce the same output for the same source, target,
-compiler version, and options.
-
-The development build MUST compile the same source generation for both
-`Target::Client` and `Target::Ssr`. Compiler diagnostics are forwarded to the
-development diagnostic protocol with their original file, span, code, and
-message. A compiler failure MUST stop publication of that build generation.
-
-For development diagnostics, the compiler MUST also be able to produce a
-versioned source-map artifact. Entries use one-based line/column positions,
-half-open generated intervals, and the original `.rsx` file plus source span.
-The existing string-returning compile API remains available; the artifact API
-is `compile_artifact`. Rust diagnostics are remapped through this map when a
-generated interval has an entry. An unmapped diagnostic retains its generated
-Rust location and is labeled as generated-code output. Byte offsets are used
-internally and Unicode columns are reported as scalar-value columns.
-
-The watcher and development server are not parser extensions. Development
-mode MUST NOT broaden markup entry positions, accept unsupported syntax, or
-turn compiler errors into browser runtime fallbacks.
-
-## 10. v0.2.0 module and CSS directives
-
-At top level of a `.rsx` file, the compiler recognizes two item-level
-pre-passes before normal `.rsx` compilation:
-
-- `css!("relative/path.css");` reads the stylesheet relative to the `.rsx`
-  file directory, embeds it in the generated Rust, and records a `StyleEntry`
-  in `CompileArtifact.styles` keyed by the project-relative path with `/`
-  separators. Duplicate keys keep the first occurrence. Invalid syntax, nested
-  position, missing files, and path escapes fail with `E-CSS-*` diagnostics
-  carrying file, line, column, and span. The `solarix-c` single-file output
-  embeds `pub static __SOLARIX_CSS` entries; the development pipeline injects
-  styles from `SOLARIX_STYLES` instead.
-- Top-level `mod name;` declarations are preserved as Rust and reported in
-  source order in `CompileArtifact.modules`; the CLI resolves them to
-  `<dir>/name.rsx` or `<dir>/name/mod.rsx` transitively in depth-first source
-  order and reports `E-MOD-SOURCE` when no `.rsx` source exists.
-
-CSS and module discovery are not parser extensions: markup entry positions,
-AST rules, slot IDs, and generated Rust determinism are unchanged. The compiler
-rejects a second `<Router>` in the same template root with
-`E-ROUTE-MULTIPLE-ROUTERS`. An artifact carries both the generated code and
-the source map entries used by the development pipeline.
+- `<ctx.Provider value={expr}>children</ctx.Provider>` is recognized as a
+  special component when the tag ends in `.Provider` and the prefix is a Rust
+  path. The provider accepts exactly one `value` prop and optional children.
+- Client output creates a child `OwnerScope`, installs it, stores the value with
+  `install_context`, renders the children fragment, and attaches ownership.
+- SSR output wraps the children fragment in `Context::provide` and writes the
+  trusted HTML between the normal `rs`/`re` range markers.
+- Diagnostics: `E-PROVIDER-VALUE` (missing or empty `value`),
+  `E-PROVIDER-ATTR` (unknown or duplicate prop), `E-SPREAD-COMPONENT` (spread on
+  a provider).
+- Token reconstruction inserts a separating space before `{` and after a word
+  so inline markup text such as `Hello {name} world` keeps its spaces.

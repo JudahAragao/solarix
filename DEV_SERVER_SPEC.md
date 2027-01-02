@@ -1,3 +1,5 @@
+> v0.3.0 note: `.rsx` files, `css!`, `solarix-c`, and the `solarix-compiler` crate are removed. `rsx!` is authored in `.rs` files; `[app] source` uses `.rs`. This specification remains normative for the development server, watcher, protocol, reload, HMR, and production build; see `COMPILER_SPEC.md`, `COMPONENT_MODEL_SPEC.md`, and `IMPLEMENTATION_CONTRACT_ADDENDUM.md` for v0.3.0 changes.
+
 # Solarix v0.2.0 — Development Server and Build Workflow Specification
 
 **Status:** normative contract for the `v0.2.0` development branch. The
@@ -30,7 +32,6 @@ Solarix keeps the five existing packages:
 | `solarix-reactivity` | Signals, effects, memos, scheduler, and disposal |
 | `solarix-dom` | WASM DOM, hydration, events, scopes, and ranges |
 | `solarix-ssr` | Native HTML, escaping, markers, and explicit state |
-| `solarix-compiler` | Deterministic `.rsx` to `.rs` compiler and `solarix-c` |
 
 Only one new package is added:
 
@@ -43,7 +44,7 @@ watcher, HTTP server, WebSocket bridge, diagnostics overlay protocol, asset
 pipeline, reload, and HMR. These are modules inside one host-only package;
 there are no separate watcher, overlay, server, or protocol crates.
 
-`solarix-compiler` remains focused on compilation. Development-server
+The CLI owns the mirrored-source artifact types. Development-server
 dependencies must not be added to the runtime crates or transitively to the
 `solarix` facade.
 
@@ -688,7 +689,7 @@ and supervisor-driven shell replacement.
 
 The development-only dependencies are confined to `solarix-cli`. Its current
 dependencies are `serde`, `serde_json`, `toml`, `wasm-bindgen-cli-support`, and
-`solarix-compiler`; `libc` is used on Unix for signal handlers. The server and
+`solarix-cli`; `libc` is used on Unix for signal handlers. The server and
 watcher use the standard library (`TcpListener`, threads, and polling), not
 Tokio, Axum, or `notify`. Each dependency MUST be checked for license,
 maintenance, Rust 2024 compatibility, native/WASM impact, and size before
@@ -701,7 +702,6 @@ solarix              0.2.0
 solarix-reactivity   0.2.0
 solarix-dom          0.2.0
 solarix-ssr          0.2.0
-solarix-compiler     0.2.0
 solarix-cli          0.2.0
 ```
 
@@ -901,17 +901,17 @@ browser versions and fails if any child process remains.
 
 The repository gates are:
 
-- `scripts/verify-v020-e2e.sh` for the host, HTTP, failure-preservation,
+- `scripts/verify-v030-e2e.sh` for the host, HTTP, failure-preservation,
   multi-file `mod`/`css!` style-in-head generation, `.css` hot update, and
   WebSocket flow;
-- `scripts/verify-v020-browser-e2e.sh` for Chrome mount and root HMR;
-- `scripts/verify-v020-production.sh` for production WASM dependencies and
+- `scripts/verify-v030-browser-e2e.sh` for Chrome mount and root HMR;
+- `scripts/verify-v030-production.sh` for production WASM dependencies and
   production exclusion;
-- `scripts/verify-v020-release.sh` for package/install and the
+- `scripts/verify-v030-release.sh` for package/install and the
   `cargo publish --dry-run` publication rehearsal;
-- `scripts/verify-v020-build.sh` for `solarix build` output structure,
+- `scripts/verify-v030-build.sh` for `solarix build` output structure,
   production binary serving, and browser hydration of the static export;
-- `scripts/verify-v020-router.sh` for route matching, `use_params()`,
+- `scripts/verify-v030-router.sh` for route matching, `use_params()`,
   `use_query()`, `<Link>` navigation with `pushState`, `popstate`, scroll
   restoration, client guards, page replacement disposal, SSR route rendering,
   hydration parity, and development server SPA fallback.

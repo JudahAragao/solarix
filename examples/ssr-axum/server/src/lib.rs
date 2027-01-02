@@ -19,9 +19,9 @@ mod tests {
     #[test]
     fn server_html_contains_component_and_range_boundaries() {
         let html = render_page();
-        assert!(html.contains("<!--solarix:v1:rs1--><section class=\"shell\">"));
+        assert!(html.contains("<!--solarix:v1:rs0--><section class=\"shell\">"));
         assert!(html.contains("<section class=\"shell\"><!--solarix:v1:rs0--><p>Inside</p><!--solarix:v1:re0--></section>"));
-        assert!(html.contains("<!--solarix:v1:re1--><p><!--solarix:v1:t2-->0<!--solarix:v1:te2--></p>"));
-        assert!(html.contains("<!--solarix:v1:rs3--><small>Idle</small><!--solarix:v1:re3-->"));
+        assert!(html.contains("<!--solarix:v1:re0--><p><!--solarix:v1:t1-->0<!--solarix:v1:te1--></p>"));
+        assert!(html.contains("<!--solarix:v1:rs2--><small>Idle</small><!--solarix:v1:re2-->"));
     }
 }

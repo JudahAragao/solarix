@@ -1,3 +1,9 @@
+# Solarix v0.3.0
+
+See `RELEASE_NOTES_v0.3.0.md` for the current release. Notes below are historical.
+
+---
+
 # Solarix v0.1.0
 
 ## Implemented

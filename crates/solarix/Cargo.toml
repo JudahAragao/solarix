@@ -1,7 +1,7 @@
 [package]
 name = "solarix"
-description = "Solarix meta-crate: re-exports solarix-reactivity, solarix-dom and solarix-ssr."
-version = "0.2.0"
+description = "Solarix meta-crate: re-exports solarix-reactivity, solarix-dom, solarix-ssr and the rsx! macro."
+version = "0.3.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/JudahAragao/solarix"
@@ -11,6 +11,7 @@ readme = "../../README.md"
 path = "src/lib.rs"
 
 [dependencies]
-solarix-reactivity = { version = "0.2.0", path = "../solarix-reactivity" }
-solarix-dom = { version = "0.2.0", path = "../solarix-dom" }
-solarix-ssr = { version = "0.2.0", path = "../solarix-ssr" }
+solarix-reactivity = { version = "0.3.0", path = "../solarix-reactivity" }
+solarix-dom = { version = "0.3.0", path = "../solarix-dom" }
+solarix-ssr = { version = "0.3.0", path = "../solarix-ssr" }
+solarix-macros = { version = "0.3.0", path = "../solarix-macros" }

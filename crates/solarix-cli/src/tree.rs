@@ -1,40 +1,34 @@
-//! Module tree compilation for multi-file `.rsx` projects.
+//! Module tree handling for v0.3.0 `rsx!` projects.
 //!
-//! Discovers all `.rsx` files reachable from the entry point via `mod` declarations,
-//! compiles each for both client and SSR targets, mirrors the module structure
-//! under `src/generated/{client,ssr}/`, and aggregates styles.
+//! The `rsx!` macro expands inside `rustc`, so the CLI no longer transpiles
+//! markup. The tree pass discovers native `mod name;` declarations, mirrors
+//! each `.rs` source into `src/generated/{client,ssr}/`, and keeps the output
+//! paths used by the development generation and HMR pipeline. Generated files
+//! are exact copies of the authored `.rs` source; target selection happens via
+//! `#[cfg(target_arch = "wasm32")]` inside the macro expansion.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use solarix_compiler::{CompileArtifact, Target, compile_artifact_at};
+use crate::types::{CompileArtifact, ModuleDecl, SourceMapEntry};
 
-use crate::{Config, DevError, compiler_diagnostics};
+use crate::{Config, DevError};
 
 #[derive(Debug, Clone)]
 pub struct CompiledUnit {
-    pub relative: String, // "src/menu.rsx", forward slashes
+    pub relative: String,
     pub client: CompileArtifact,
     pub ssr: CompileArtifact,
 }
 
 #[derive(Debug, Clone)]
 pub struct CompiledTree {
-    pub units: Vec<CompiledUnit>,      // entry primeiro, depois descoberta
-    pub styles: Vec<(String, String)>, // (key, content) dedup por key, ordem de descoberta
+    pub units: Vec<CompiledUnit>,
+    pub styles: Vec<(String, String)>,
 }
 
-/// Compiles the entire module tree reachable from `config.source`.
-///
-/// Returns a `CompiledTree` with all units and aggregated styles, and writes
-/// the generated Rust files to `src/generated/{client,ssr}/` mirroring the
-/// source module structure. Also writes `src/generated/styles.rs` with the
-/// aggregated styles for client injection.
-///
-/// All compilation happens in memory first, then the complete output is
-/// staged and swapped into place. A compiler error leaves the previous
-/// generated tree untouched.
+/// Compiles (mirrors) the module tree reachable from `config.source`.
 pub fn compile_tree(
     root: &Path,
     config: &Config,
@@ -42,7 +36,6 @@ pub fn compile_tree(
 ) -> Result<CompiledTree, DevError> {
     let source_path = root.join(&config.source);
 
-    // Normalize entry path relative to root
     let entry_relative = config
         .source
         .strip_prefix(".")
@@ -50,25 +43,20 @@ pub fn compile_tree(
         .to_string_lossy()
         .replace('\\', "/");
 
-    // Stack for depth-first discovery: (source_path, relative_path_from_root)
     let mut stack = vec![(source_path.clone(), entry_relative.clone())];
 
     let mut visited = HashSet::new();
     let mut units = Vec::new();
-    let mut styles = Vec::new();
-    let mut style_keys = BTreeSet::new();
-    let mut generated: Vec<(String, String, String)> = Vec::new();
+    let mut generated: Vec<(String, String)> = Vec::new();
 
     let source_root = config.source.parent().unwrap_or_else(|| Path::new(""));
     let source_root_str = source_root.to_string_lossy();
 
     while let Some((file_path, relative_path)) = stack.pop() {
-        // Skip if already compiled
         if !visited.insert(relative_path.clone()) {
             continue;
         }
 
-        // Read source
         let source = fs::read_to_string(&file_path).map_err(|error| {
             DevError::Diagnostics(vec![crate::DiagnosticMessage {
                 phase: "build".into(),
@@ -85,55 +73,28 @@ pub fn compile_tree(
             }])
         })?;
 
-        // Base directory for this file (for css! resolution)
-        let base = file_path.parent().unwrap_or_else(|| Path::new(""));
+        let modules = scan_module_decls(&source);
 
-        // Compile for both targets
-        let client = compile_artifact_at(&source, &relative_path, Some(base), Target::Client)
-            .map_err(|items| compiler_diagnostics(items, generation))?;
-        let ssr = compile_artifact_at(&source, &relative_path, Some(base), Target::Ssr)
-            .map_err(|items| compiler_diagnostics(items, generation))?;
-
-        // Collect styles (dedup by key, keep first)
-        for style in &client.styles {
-            if style_keys.insert(style.key.clone()) {
-                styles.push((style.key.clone(), style.content.clone()));
-            }
-        }
-
-        // Determine generated file paths
-        // Entry point always generates mod.rs at the root of generated dir.
-        // Directory form (mod.rsx) generates mod.rs in its subdirectory.
-        // Other files mirror their relative path with .rs extension, stripped of source root prefix.
         let rel_from_source_root = relative_path
             .strip_prefix(&*source_root_str)
             .unwrap_or(&relative_path);
-        // Strip leading separators
         let rel_from_source_root = rel_from_source_root.trim_start_matches(['/', '\\']);
 
         let gen_relative = if relative_path == entry_relative {
-            // Entry point -> mod.rs at root
             "mod.rs".to_owned()
-        } else if relative_path.ends_with("/mod.rsx") {
-            // Directory form: src/nav/mod.rsx -> nav/mod.rs
-            let stem = rel_from_source_root.trim_end_matches("/mod.rsx");
+        } else if relative_path.ends_with("/mod.rs") {
+            let stem = rel_from_source_root.trim_end_matches("/mod.rs");
             format!("{}/mod.rs", stem)
         } else {
-            // Regular file: src/menu.rsx -> menu.rs
-            let stem = rel_from_source_root.trim_end_matches(".rsx");
+            let stem = rel_from_source_root.trim_end_matches(".rs");
             format!("{}.rs", stem)
         };
 
-        generated.push((gen_relative, client.code.clone(), ssr.code.clone()));
+        generated.push((gen_relative, source.clone()));
 
-        // Discover module declarations in source order, pushing them in
-        // reverse so the first declared module is processed next (depth-first).
-        let modules = client.modules.clone();
         let mut children = Vec::new();
         for module_decl in &modules {
             let module_name = &module_decl.name;
-            // The entry point file (config.source) does not create a subdirectory.
-            // All other .rsx files create a subdirectory named after their stem.
             let is_entry = relative_path == entry_relative;
             let module_dir = if is_entry {
                 file_path
@@ -148,8 +109,8 @@ pub fn compile_tree(
                     .join(file_stem)
             };
             let candidates = [
-                module_dir.join(format!("{}.rsx", module_name)),
-                module_dir.join(module_name).join("mod.rsx"),
+                module_dir.join(format!("{}.rs", module_name)),
+                module_dir.join(module_name).join("mod.rs"),
             ];
 
             let mut found = false;
@@ -171,7 +132,7 @@ pub fn compile_tree(
                     phase: "build".into(),
                     code: "E-MOD-SOURCE".into(),
                     message: format!(
-                        "module `{}` declared in {} but neither {}.rsx nor {}/mod.rsx exists",
+                        "module `{}` declared in {} but neither {}.rs nor {}/mod.rs exists",
                         module_name,
                         relative_path,
                         module_dir.join(module_name).display(),
@@ -192,10 +153,36 @@ pub fn compile_tree(
             stack.push(child);
         }
 
+        let source_map = source
+            .lines()
+            .enumerate()
+            .map(|(index, line)| {
+                let line_number = index + 1;
+                let width = line.chars().count() + 1;
+                SourceMapEntry {
+                    generated_start_line: line_number,
+                    generated_start_column: 1,
+                    generated_end_line: line_number,
+                    generated_end_column: width,
+                    source_file: relative_path.clone(),
+                    source_start_line: line_number,
+                    source_start_column: 1,
+                    source_end_line: line_number,
+                    source_end_column: width,
+                    kind: "identity".into(),
+                }
+            })
+            .collect();
+        let artifact = CompileArtifact {
+            code: source,
+            source_map,
+            modules,
+            styles: Vec::new(),
+        };
         units.push(CompiledUnit {
             relative: relative_path.clone(),
-            client,
-            ssr,
+            client: artifact.clone(),
+            ssr: artifact,
         });
     }
 
@@ -213,7 +200,7 @@ pub fn compile_tree(
         let _ = fs::remove_dir_all(&ssr_tmp);
         fs::create_dir_all(&client_tmp)?;
         fs::create_dir_all(&ssr_tmp)?;
-        for (gen_relative, client_code, ssr_code) in &generated {
+        for (gen_relative, code) in &generated {
             let client_gen_path = client_tmp.join(gen_relative);
             let ssr_gen_path = ssr_tmp.join(gen_relative);
             if let Some(parent) = client_gen_path.parent() {
@@ -222,8 +209,8 @@ pub fn compile_tree(
             if let Some(parent) = ssr_gen_path.parent() {
                 fs::create_dir_all(parent)?;
             }
-            fs::write(&client_gen_path, client_code.as_bytes())?;
-            fs::write(&ssr_gen_path, ssr_code.as_bytes())?;
+            fs::write(&client_gen_path, code.as_bytes())?;
+            fs::write(&ssr_gen_path, code.as_bytes())?;
         }
         Ok(())
     })();
@@ -270,42 +257,54 @@ pub fn compile_tree(
         return Err(error);
     }
 
-    // Write styles.rs
-    let styles_entries: Vec<String> = styles
-        .iter()
-        .map(|(key, content)| format!("    ({key:?}, {}),", escape_rust_string(content)))
-        .collect();
-    let styles_rs_content = format!(
-        "#[allow(dead_code)]\npub static SOLARIX_STYLES: &[(&str, &str)] = &[\n{}\n];\n",
-        styles_entries.join("\n")
-    );
+    // CSS is authored with native Rust includes now; keep an empty styles table
+    // so client and SSR templates keep the same generated module shape.
+    let styles_rs_content =
+        "#[allow(dead_code)]\npub static SOLARIX_STYLES: &[(&str, &str)] = &[];\n";
     crate::atomic_write(
         &root.join("src/generated/styles.rs"),
         styles_rs_content.as_bytes(),
     )?;
 
-    Ok(CompiledTree { units, styles })
+    Ok(CompiledTree {
+        units,
+        styles: Vec::new(),
+    })
 }
 
-fn escape_rust_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 4);
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\0' => out.push_str("\\0"),
-            c if c.is_control() => {
-                out.push_str(&format!("\\u{{{:04x}}}", c as u32));
-            }
-            c => out.push(c),
+/// Scans top-level `mod name;` declarations in source order.
+fn scan_module_decls(source: &str) -> Vec<ModuleDecl> {
+    let mut modules = Vec::new();
+    for (index, line) in source.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("//") {
+            continue;
         }
+        let trimmed = trimmed
+            .strip_prefix("pub(crate) ")
+            .or_else(|| trimmed.strip_prefix("pub "))
+            .unwrap_or(trimmed);
+        let Some(rest) = trimmed.strip_prefix("mod ") else {
+            continue;
+        };
+        let Some(name) = rest.strip_suffix(';').map(str::trim) else {
+            continue;
+        };
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        {
+            continue;
+        }
+        let column = line.find("mod ").map_or(1, |offset| offset + 1);
+        modules.push(ModuleDecl {
+            name: name.to_owned(),
+            line: index + 1,
+            column,
+        });
     }
-    out.push('"');
-    out
+    modules
 }
 
 #[cfg(test)]
@@ -313,10 +312,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn escape_rust_string_basic() {
-        assert_eq!(escape_rust_string("hello"), "\"hello\"");
-        assert_eq!(escape_rust_string("a\"b"), "\"a\\\"b\"");
-        assert_eq!(escape_rust_string("a\nb"), "\"a\\nb\"");
-        assert_eq!(escape_rust_string(""), "\"\"");
+    fn scan_module_decls_finds_top_level_declarations() {
+        let modules =
+            scan_module_decls("mod menu;\n// mod ignored;\npub mod nav;\npub(crate) mod util;\n");
+        let names: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, vec!["menu", "nav", "util"]);
     }
 }

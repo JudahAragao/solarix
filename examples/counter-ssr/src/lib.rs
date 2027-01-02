@@ -1,4 +1,4 @@
-include!(concat!(env!("OUT_DIR"), "/page.rs"));
+include!("page.rs");
 
 #[cfg(test)]
 mod tests {

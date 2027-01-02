@@ -50,26 +50,26 @@ packages use the synchronized `0.2.0` version.
 
 The repository gates cover:
 
-- `scripts/verify-v020-e2e.sh`: one-package scaffold, `cargo run`, SSR proxy,
+- `scripts/verify-v030-e2e.sh`: one-package scaffold, `cargo run`, SSR proxy,
   client-only mode, generation assets, first-build error page, failed-build
   preservation, debounced rebuild, WebSocket token/reconnect/order/payloads,
   reload, and root-HMR event classification;
-- `scripts/verify-v020-browser-e2e.sh`: real browser mount, listener/range
+- `scripts/verify-v030-browser-e2e.sh`: real browser mount, listener/range
   interaction, root HMR, old-root/listener/effect disposal, structured
   overlay, active app preservation during a failed build, recovery, and HMR
   failure fallback to full reload;
-- `scripts/verify-v020-production.sh`: production WASM dependency and
+- `scripts/verify-v030-production.sh`: production WASM dependency and
   development-identifier exclusion;
-- `scripts/verify-v020-release.sh`: local package validation and install, plus
+- `scripts/verify-v030-release.sh`: local package validation and install, plus
   a `cargo publish --dry-run` publication rehearsal for every package whose
   workspace dependencies exist on crates.io (all six after those dependency
   versions are published);
-- `scripts/verify-v020-build.sh`: `solarix build` output structure, absence of
+- `scripts/verify-v030-build.sh`: `solarix build` output structure, absence of
   development material in the output, production SSR binary serving (shell,
   assets, MIME types, traversal/source/binary rejection), and a real browser
   hydrating the prerendered static export (SSR markers adopted, client
   generation attached, listeners interactive);
-- `scripts/verify-v020-router.sh`: route matching (static, `:param`, `*`),
+- `scripts/verify-v030-router.sh`: route matching (static, `:param`, `*`),
   parameter capture via `use_params()`, query string via `use_query()`,
   `<Link>` navigation with `pushState` and no full reload, `popstate`
   back/forward, scroll restoration, client guards, page replacement disposal,

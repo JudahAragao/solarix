@@ -17,7 +17,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use solarix_compiler::{CompileArtifact, Diagnostic, SourceMapEntry};
+pub mod types;
+use types::{CompileArtifact, Diagnostic, SourceMapEntry};
 use wasm_bindgen_cli_support::Bindgen;
 
 mod tree;
@@ -105,7 +106,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            source: PathBuf::from("src/app.rsx"),
+            source: PathBuf::from("src/app.rs"),
             root: "app".to_owned(),
             ssr: true,
             host: IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -236,8 +237,8 @@ fn validate_config(config: &Config, source: Option<&str>) -> Result<(), Vec<Diag
             "app.source must be a relative path inside the application",
         ));
     }
-    if config.source.extension().and_then(|value| value.to_str()) != Some("rsx") {
-        return Err(error("source", "app.source must point to an .rsx file"));
+    if config.source.extension().and_then(|value| value.to_str()) != Some("rs") {
+        return Err(error("source", "app.source must point to an .rs file"));
     }
     if !valid_root_id(&config.root) {
         return Err(error(
@@ -350,6 +351,7 @@ pub struct DiagnosticMessage {
     pub generated: bool,
 }
 
+#[allow(dead_code)]
 impl DiagnosticMessage {
     fn new(phase: &str, code: &str, message: impl Into<String>, generation: u64) -> Self {
         Self {
@@ -771,7 +773,7 @@ fn run_build_in(root_path: &Path, args: &mut impl Iterator<Item = String>) -> Re
     })?;
     render_production_shell(&shell, &config, mode, None, &[])?;
 
-    // Compile the `.rsx` sources into the generated Rust files, exactly as the
+    // Compile the `.rs` sources into the generated Rust files, exactly as the
     // development supervisor does, so the build is self-contained.
     let source_path = root.join(&config.source);
     let _source = fs::read_to_string(&source_path).map_err(|error| {
@@ -796,11 +798,11 @@ fn run_build_in(root_path: &Path, args: &mut impl Iterator<Item = String>) -> Re
     for unit in &tree.units {
         let gen_relative = if unit.relative == source_file {
             "mod.rs".to_owned()
-        } else if unit.relative.ends_with("/mod.rsx") {
-            let stem = unit.relative.trim_end_matches("/mod.rsx");
+        } else if unit.relative.ends_with("/mod.rs") {
+            let stem = unit.relative.trim_end_matches("/mod.rs");
             format!("{}/mod.rs", stem)
         } else {
-            let stem = unit.relative.trim_end_matches(".rsx");
+            let stem = unit.relative.trim_end_matches(".rs");
             format!("{}.rs", stem)
         };
         let client_gen_path = root.join("src/generated/client").join(&gen_relative);
@@ -852,11 +854,11 @@ fn run_build_in(root_path: &Path, args: &mut impl Iterator<Item = String>) -> Re
         .map(|unit| {
             let gen_relative = if unit.relative == source_file {
                 "mod.rs".to_owned()
-            } else if unit.relative.ends_with("/mod.rsx") {
-                let stem = unit.relative.trim_end_matches("/mod.rsx");
+            } else if unit.relative.ends_with("/mod.rs") {
+                let stem = unit.relative.trim_end_matches("/mod.rs");
                 format!("{}/mod.rs", stem)
             } else {
-                let stem = unit.relative.trim_end_matches(".rsx");
+                let stem = unit.relative.trim_end_matches(".rs");
                 format!("{}.rs", stem)
             };
             let ssr_gen_path = format!("src/generated/ssr/{}", gen_relative);
@@ -874,11 +876,11 @@ fn run_build_in(root_path: &Path, args: &mut impl Iterator<Item = String>) -> Re
         .map(|unit| {
             let gen_relative = if unit.relative == source_file {
                 "mod.rs".to_owned()
-            } else if unit.relative.ends_with("/mod.rsx") {
-                let stem = unit.relative.trim_end_matches("/mod.rsx");
+            } else if unit.relative.ends_with("/mod.rs") {
+                let stem = unit.relative.trim_end_matches("/mod.rs");
                 format!("{}/mod.rs", stem)
             } else {
-                let stem = unit.relative.trim_end_matches(".rsx");
+                let stem = unit.relative.trim_end_matches(".rs");
                 format!("{}.rs", stem)
             };
             let client_gen_path = format!("src/generated/client/{}", gen_relative);
@@ -1570,7 +1572,7 @@ solarix-ssr = "{version}"
 unused_dependencies = "allow"
 "##)),
         ("solarix.toml", r##"[app]
-source = "src/app.rsx"
+source = "src/app.rs"
 root = "app"
 ssr = true
 
@@ -1605,35 +1607,38 @@ mode = "ssr"
         .to_owned()),
         ("src/main.rs", "fn main() -> Result<(), solarix_cli::DevError> { solarix_cli::run_from_env() }\n".to_owned()),
         ("src/lib.rs", "#[cfg(target_arch = \"wasm32\")]\nmod client;\n#[cfg(target_arch = \"wasm32\")]\npub use client::{dispose, hydrate, mount, unmount};\n#[cfg(not(target_arch = \"wasm32\"))]\npub mod server;\n".to_owned()),
-        ("src/app.rsx", r##"#[cfg(target_arch = "wasm32")]
+        ("src/app.rs", r##"#[cfg(target_arch = "wasm32")]
 use solarix_dom::DomNode;
+use solarix::rsx;
 
 #[cfg(not(target_arch = "wasm32"))]
 type DomNode = String;
 
 #[allow(non_snake_case)]
 pub fn Home() -> DomNode {
-    <div class="solarix-app"><h1>Home</h1><p>Welcome to Solarix</p></div>
+    rsx! { <div class="solarix-app"><h1>Home</h1><p>Welcome to Solarix</p></div> }
 }
 
 #[allow(non_snake_case)]
 pub fn About() -> DomNode {
-    <div class="solarix-app"><h1>About</h1><p>Development scaffold</p></div>
+    rsx! { <div class="solarix-app"><h1>About</h1><p>Development scaffold</p></div> }
 }
 
 #[allow(non_snake_case)]
 pub fn App() -> DomNode {
-    <main>
-        <Router>
-            <Route path="/" page={Home} />
-            <Route path="/about" page={About} />
-            <Route path="*" page={Home} />
-        </Router>
-        <nav>
-            <Link href="/">Home</Link>
-            <Link href="/about">About</Link>
-        </nav>
-    </main>
+    rsx! {
+        <main>
+            <Router>
+                <Route path="/" page={Home} />
+                <Route path="/about" page={About} />
+                <Route path="*" page={Home} />
+            </Router>
+            <nav>
+                <Link href="/">Home</Link>
+                <Link href="/about">About</Link>
+            </nav>
+        </main>
+    }
 }
 "##
         .to_owned()),
@@ -1884,11 +1889,11 @@ fn build_generation_inner(
     for unit in &tree.units {
         let gen_relative = if unit.relative == entry_relative {
             "mod.rs".to_owned()
-        } else if unit.relative.ends_with("/mod.rsx") {
-            let stem = unit.relative.trim_end_matches("/mod.rsx");
+        } else if unit.relative.ends_with("/mod.rs") {
+            let stem = unit.relative.trim_end_matches("/mod.rs");
             format!("{}/mod.rs", stem)
         } else {
-            let stem = unit.relative.trim_end_matches(".rsx");
+            let stem = unit.relative.trim_end_matches(".rs");
             format!("{}.rs", stem)
         };
         let client_gen_path = format!("src/generated/client/{}", gen_relative);
@@ -2053,6 +2058,7 @@ fn build_generation_inner(
     })
 }
 
+#[allow(dead_code)]
 fn compiler_diagnostics(items: Vec<Diagnostic>, generation: u64) -> DevError {
     DevError::Diagnostics(
         items
@@ -2237,7 +2243,7 @@ fn run_cargo_build(
     generation: u64,
 ) -> Result<(), DevError> {
     let mut command_args = args.to_vec();
-    command_args.push("--message-format=json-render-diagnostics");
+    command_args.push("--message-format=json");
     let output = Command::new("cargo")
         .args(command_args)
         .current_dir(root)
@@ -2294,6 +2300,24 @@ fn run_cargo_build(
     }]))
 }
 
+fn normalize_diagnostic_path(root: &Path, file: &str) -> String {
+    let path = Path::new(file);
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    let mut parts: Vec<String> = Vec::new();
+    for component in relative.components() {
+        use std::path::Component;
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                parts.pop();
+            }
+            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
+            _ => {}
+        }
+    }
+    parts.join("/")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn cargo_diagnostics(
     stdout: &str,
@@ -2318,12 +2342,24 @@ fn cargo_diagnostics(
         let Some(text) = message.get("message").and_then(|text| text.as_str()) else {
             continue;
         };
-        let code = message
-            .get("code")
-            .and_then(|code| code.get("code"))
-            .and_then(|code| code.as_str())
-            .unwrap_or("RUSTC")
-            .to_owned();
+        let macro_code = text
+            .split(':')
+            .next()
+            .filter(|prefix| prefix.starts_with("E-") && prefix.len() > 2)
+            .map(str::to_owned);
+        let code = macro_code.clone().unwrap_or_else(|| {
+            message
+                .get("code")
+                .and_then(|code| code.get("code"))
+                .and_then(|code| code.as_str())
+                .unwrap_or("RUSTC")
+                .to_owned()
+        });
+        let phase = if macro_code.is_some() {
+            "compiler"
+        } else {
+            "rustc"
+        };
         let spans = message.get("spans").and_then(|spans| spans.as_array());
         let span = spans
             .and_then(|spans| {
@@ -2338,8 +2374,9 @@ fn cargo_diagnostics(
             .map(str::to_owned);
         let normalized_file = raw_file
             .as_deref()
-            .map(|file| file.replace('\\', "/"))
+            .map(|file| normalize_diagnostic_path(root, file))
             .unwrap_or_default();
+        let generated_file = normalize_diagnostic_path(root, &generated_file);
         let is_generated = normalized_file == generated_file
             || normalized_file.ends_with(&format!("/{generated_file}"));
         let generated_line = span
@@ -2390,7 +2427,7 @@ fn cargo_diagnostics(
         };
         if let Some(entry) = mapped {
             output.push(DiagnosticMessage {
-                phase: "rustc".into(),
+                phase: phase.into(),
                 code,
                 message: text.to_owned(),
                 file: Some(entry.source_file.clone()),
@@ -2405,7 +2442,7 @@ fn cargo_diagnostics(
         } else {
             let file = raw_file.map(|file| display_file(root, &file));
             output.push(DiagnosticMessage {
-                phase: "rustc".into(),
+                phase: phase.into(),
                 code,
                 message: text.to_owned(),
                 file,
@@ -3553,9 +3590,7 @@ fn snapshot_inputs(root: &Path) -> BTreeMap<PathBuf, (u64, u64)> {
                 .next()
                 .is_some_and(|component| component.as_os_str() == "public");
             let tracked = is_public
-                || path
-                    .extension()
-                    .is_some_and(|x| x == "rsx" || x == "rs" || x == "css")
+                || path.extension().is_some_and(|x| x == "rs" || x == "css")
                 || matches!(
                     name,
                     "Cargo.toml" | "Cargo.lock" | "build.rs" | CONFIG_FILE | "index.html"
@@ -3599,17 +3634,12 @@ fn classify_changes(
             .next()
             .and_then(|c| c.as_os_str().to_str());
         match (extension, name) {
-            (Some("rsx"), _) => {
-                client_changed = true;
-                ssr_changed = true;
-            }
             (Some("rs"), Some("server.rs")) => ssr_changed = true,
             (Some("rs"), Some("client.rs")) => client_changed = true,
-            (Some("rs"), Some("main.rs")) => {
+            (Some("rs"), _) => {
                 client_changed = true;
                 ssr_changed = true;
             }
-            (Some("rs"), _) => client_changed = true,
             // CSS is injected client-side by inject_styles during root HMR.
             (Some("css"), _) if first != Some("public") => client_changed = true,
             (_, Some("index.html" | "solarix.toml" | "Cargo.toml" | "Cargo.lock" | "build.rs")) => {
@@ -4085,7 +4115,7 @@ fn public_file_path(path: &str, public_dir: &Path) -> Option<PathBuf> {
     if decoded.is_empty()
         || decoded == "index.html"
         || decoded.contains('\0')
-        || decoded.ends_with(".rsx")
+        || decoded.ends_with(".rs")
         || decoded.ends_with(".rs")
         || decoded == "Cargo.toml"
         || decoded == "Cargo.lock"
@@ -4480,7 +4510,7 @@ mod tests {
         assert!(error.to_string().contains("app.root"));
         let error =
             Config::from_toml("[app]\nsource = \"src/app.txt\"\n", Path::new(".")).unwrap_err();
-        assert!(error.to_string().contains(".rsx"));
+        assert!(error.to_string().contains(".rs"));
         let error = Config::from_toml("[dev]\nport = 0\n", Path::new(".")).unwrap_err();
         assert!(error.to_string().contains("must not be zero"));
     }
@@ -4497,7 +4527,7 @@ mod tests {
         let before = BTreeMap::from([(PathBuf::from("src/server.rs"), (1, 1))]);
         let after = BTreeMap::from([(PathBuf::from("src/server.rs"), (2, 1))]);
         assert_eq!(classify_changes(&before, &after), (false, true));
-        for file in ["src/app.rsx", "index.html", "solarix.toml", "Cargo.toml"] {
+        for file in ["src/app.rs", "index.html", "solarix.toml", "Cargo.toml"] {
             let before = BTreeMap::from([(PathBuf::from(file), (1, 1))]);
             let after = BTreeMap::from([(PathBuf::from(file), (2, 1))]);
             let (client, ssr) = classify_changes(&before, &after);
@@ -4545,11 +4575,11 @@ mod tests {
     #[test]
     fn toml_parser_accepts_comments_and_reports_unknown_fields() {
         let config = Config::from_toml(
-            "# comment\n[app]\nsource = 'src/view.rsx'\n[dev]\nport = 4040\n",
+            "# comment\n[app]\nsource = 'src/view.rs'\n[dev]\nport = 4040\n",
             Path::new("."),
         )
         .expect("valid TOML");
-        assert_eq!(config.source, PathBuf::from("src/view.rsx"));
+        assert_eq!(config.source, PathBuf::from("src/view.rs"));
         assert_eq!(config.port, 4040);
         let error = Config::from_toml("[dev]\nunknown = true\n", Path::new("."))
             .expect_err("unknown field must fail");
@@ -4628,59 +4658,38 @@ mod tests {
     }
 
     #[test]
-    fn scaffold_app_source_generates_warning_free_rust() {
-        use solarix_compiler::{Target, compile_artifact};
+    fn scaffold_app_source_uses_rsx_macro() {
         let root = temp_dir("scaffold-warnings");
         scaffold_at(&root, false).expect("scaffold");
-        let source = fs::read_to_string(root.join("src/app.rsx")).expect("read app.rsx");
-        let mut marker_lists = Vec::new();
-        for target in [Target::Client, Target::Ssr] {
-            let artifact = compile_artifact(&source, "src/app.rsx", target)
-                .unwrap_or_else(|diagnostics| panic!("{target:?} failed: {diagnostics:?}"));
-            assert!(
-                !artifact.code.contains("return ("),
-                "{target:?} must not generate a parenthesized return: {}",
-                artifact.code
-            );
-            assert!(
-                artifact.code.contains("#[allow(non_snake_case)]"),
-                "{target:?} generated code must allow component-style fn names"
-            );
-            marker_lists.push(unique_markers(&artifact.code));
-        }
-        assert_eq!(
-            marker_lists[0], marker_lists[1],
-            "scaffold client and SSR templates must share marker IDs"
+        let source = fs::read_to_string(root.join("src/app.rs")).expect("read app.rs");
+        assert!(
+            source.contains("use solarix::rsx;"),
+            "app.rs must import rsx! macro"
         );
+        assert!(source.contains("rsx! {"), "app.rs must use rsx! markup");
+        assert!(source.contains("pub fn App()"), "app.rs must define App");
+        assert!(
+            !source.contains("src/app.rsx"),
+            "scaffold must not generate a .rsx source"
+        );
+        let config = fs::read_to_string(root.join("solarix.toml")).expect("read solarix.toml");
+        assert!(config.contains("source = \"src/app.rs\""));
         let ssr_bin =
             fs::read_to_string(root.join("src/bin/solarix-ssr.rs")).expect("read ssr bin");
         assert!(
             ssr_bin.contains("#[allow(unused_imports)]")
-                && ssr_bin.contains("use solarix::prelude::*;"),
-            "solarix-ssr bin must import the prelude for `.rsx` code while silencing the static-scaffold warning"
+                && ssr_bin.contains("use solarix::prelude::*;")
         );
         let manifest = fs::read_to_string(root.join("Cargo.toml")).expect("read Cargo.toml");
         let native_section = manifest
             .split("[target.'cfg(not(target_arch = \"wasm32\"))'.dependencies]")
             .nth(1)
             .expect("native dependency section");
-        assert!(
-            native_section.contains("solarix = "),
-            "native dependencies must include `solarix` so the prelude resolves for `.rsx` code"
-        );
-        assert!(
-            manifest.contains("[lints.cargo]\nunused_dependencies = \"allow\""),
-            "scaffold must silence the false-positive unused-dependency lint for static templates"
-        );
-        assert!(
-            manifest.contains(&format!("version = \"{}\"", env!("CARGO_PKG_VERSION"))),
-            "scaffold package version must match the coordinated release version"
-        );
+        assert!(native_section.contains("solarix = "));
+        assert!(manifest.contains("[lints.cargo]\nunused_dependencies = \"allow\""));
+        assert!(manifest.contains(&format!("version = \"{}\"", env!("CARGO_PKG_VERSION"))));
         let client_source = fs::read_to_string(root.join("src/client.rs")).expect("read client.rs");
-        assert!(
-            client_source.contains("#[allow(unused_imports)]\nuse solarix::prelude::*;"),
-            "scaffold client must import the prelude while silencing the static-scaffold warning"
-        );
+        assert!(client_source.contains("#[allow(unused_imports)]\nuse solarix::prelude::*;"));
         let _ = fs::remove_dir_all(root);
     }
 
@@ -4695,7 +4704,7 @@ mod tests {
             "public/favicon.svg",
             "src/main.rs",
             "src/lib.rs",
-            "src/app.rsx",
+            "src/app.rs",
             "src/client.rs",
             "src/server.rs",
             "src/bin/solarix-ssr.rs",
@@ -4708,11 +4717,11 @@ mod tests {
         );
         let error = scaffold(&root, false).expect_err("non-empty destination");
         assert!(error.to_string().contains("not empty"));
-        fs::write(root.join("src/app.rsx"), "user source").expect("write");
+        fs::write(root.join("src/app.rs"), "user source").expect("write");
         let error = scaffold_at(&root, true).expect_err("conflict");
-        assert!(error.to_string().contains("src/app.rsx"));
+        assert!(error.to_string().contains("src/app.rs"));
         assert_eq!(
-            fs::read_to_string(root.join("src/app.rsx")).expect("read"),
+            fs::read_to_string(root.join("src/app.rs")).expect("read"),
             "user source"
         );
         let _ = fs::remove_dir_all(root);
@@ -4892,7 +4901,7 @@ mod tests {
             "shell route owns it"
         );
         assert_eq!(build_file_path("/../Cargo.toml", base), None, "traversal");
-        assert_eq!(build_file_path("/src/app.rsx", base), None);
+        assert_eq!(build_file_path("/src/app.rs", base), None);
     }
 
     #[test]
@@ -4935,16 +4944,16 @@ mod tests {
         fs::create_dir_all(root.join("target")).expect("target");
         fs::create_dir_all(root.join(".git")).expect(".git");
         fs::create_dir_all(root.join("src/generated")).expect("generated");
-        fs::write(root.join("src/app.rsx"), "one").expect("write");
+        fs::write(root.join("src/app.rs"), "one").expect("write");
         fs::write(root.join("src/client.rs"), "client").expect("write");
         fs::write(root.join("public/style.css"), "body{}").expect("write");
-        fs::write(root.join("src/app.rsx~"), "temp").expect("write");
+        fs::write(root.join("src/app.rs~"), "temp").expect("write");
         fs::write(root.join("src/.client.rs.swp"), "temp").expect("write");
         fs::write(root.join("src/generated/app_client.rs"), "generated").expect("write");
         fs::write(root.join("target/ignored.rs"), "target").expect("write");
-        fs::write(root.join(".git/ignored.rsx"), "git").expect("write");
+        fs::write(root.join(".git/ignored.rs"), "git").expect("write");
         let first = snapshot_inputs(&root);
-        assert!(first.contains_key(Path::new("src/app.rsx")));
+        assert!(first.contains_key(Path::new("src/app.rs")));
         assert!(first.contains_key(Path::new("src/client.rs")));
         assert!(first.contains_key(Path::new("public/style.css")));
         assert!(
@@ -4973,12 +4982,12 @@ mod tests {
                 .any(|path| path.to_string_lossy().contains(".swp"))
         );
 
-        fs::write(root.join("src/app.rsx"), "two-longer").expect("modify");
+        fs::write(root.join("src/app.rs"), "two-longer").expect("modify");
         let second = snapshot_inputs(&root);
         assert_ne!(first, second);
         assert_eq!(
             changed_paths_between(&first, &second),
-            vec!["src/app.rsx".to_owned()]
+            vec!["src/app.rs".to_owned()]
         );
         let (client, ssr) = classify_changes(&first, &second);
         assert!(client && ssr);
@@ -4988,8 +4997,9 @@ mod tests {
         let names = changed_paths_between(&second, &third);
         assert!(names.contains(&"src/client.rs".to_owned()));
         assert!(names.contains(&"src/renamed.rs".to_owned()));
+        // Mirrored `.rs` modules can be reached by both targets.
         let (client, ssr) = classify_changes(&second, &third);
-        assert!(client && !ssr);
+        assert!(client && ssr);
 
         fs::remove_file(root.join("public/style.css")).expect("delete");
         let fourth = snapshot_inputs(&root);
@@ -5003,13 +5013,13 @@ mod tests {
 
     #[test]
     fn watcher_debounce_coalesces_duplicate_events_and_stops_cleanly() {
-        let path = PathBuf::from("src/app.rsx");
+        let path = PathBuf::from("src/app.rs");
         let initial = BTreeMap::from([(path.clone(), (1, 1))]);
         let mut calls = 0;
         let mut final_map = BTreeMap::from([(path.clone(), (1, 1))]);
         let result = debounce_snapshot(
             initial.clone(),
-            vec!["src/app.rsx".into()],
+            vec!["src/app.rs".into()],
             Duration::from_millis(40),
             || {
                 calls += 1;
@@ -5022,7 +5032,7 @@ mod tests {
         )
         .expect("debounced snapshot");
         assert_eq!(result.0.get(&path), Some(&(2, 2)));
-        assert_eq!(result.1, vec!["src/app.rsx".to_owned()]);
+        assert_eq!(result.1, vec!["src/app.rs".to_owned()]);
         assert!(calls >= 2);
         let stopped = debounce_snapshot(
             initial,
@@ -5139,6 +5149,7 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    #[allow(dead_code)]
     fn unique_markers(code: &str) -> Vec<String> {
         let mut markers = Vec::new();
         let mut rest = code;
@@ -5396,13 +5407,13 @@ mod tests {
     fn cargo_diagnostics_remap_generated_spans_and_label_unmapped_errors() {
         let root = temp_dir("cargo-diag");
         fs::create_dir_all(root.join("src")).expect("src");
-        fs::write(root.join("src/app.rsx"), "line one\nline two\n").expect("source");
+        fs::write(root.join("src/app.rs"), "line one\nline two\n").expect("source");
         let source_map = vec![SourceMapEntry {
             generated_start_line: 5,
             generated_start_column: 10,
             generated_end_line: 5,
             generated_end_column: 20,
-            source_file: "src/app.rsx".into(),
+            source_file: "src/app.rs".into(),
             source_start_line: 2,
             source_start_column: 3,
             source_end_line: 2,
@@ -5436,7 +5447,7 @@ mod tests {
             &root,
         );
         assert_eq!(mapped.len(), 1);
-        assert_eq!(mapped[0].file.as_deref(), Some("src/app.rsx"));
+        assert_eq!(mapped[0].file.as_deref(), Some("src/app.rs"));
         assert_eq!(mapped[0].line, Some(2));
         assert_eq!(mapped[0].column, Some(3));
         assert!(!mapped[0].generated);
@@ -5482,7 +5493,7 @@ mod tests {
         let public = root.join("public");
         fs::create_dir_all(&public).expect("public");
         fs::write(public.join("site.css"), b"body { color: black; }").expect("css");
-        fs::write(public.join("secret.rsx"), b"secret").expect("rsx");
+        fs::write(public.join("secret.rs"), b"secret").expect("rsx");
         let state = SupervisorState {
             active: Some(Generation {
                 id: 2,
@@ -5524,10 +5535,10 @@ mod tests {
         for path in [
             "/Cargo.toml",
             "/Cargo.lock",
-            "/src/app.rsx",
+            "/src/app.rs",
             "/../Cargo.toml",
             "/%2e%2e/Cargo.toml",
-            "/secret.rsx",
+            "/secret.rs",
             "/__solarix/assets/1/app.js",
             "/solarix-ssr",
         ] {
@@ -5561,7 +5572,7 @@ mod tests {
                     phase: "compiler".into(),
                     code: "E-MISMATCHED-TAG".into(),
                     message: "<script>alert(1)</script>".into(),
-                    file: Some("src/app.rsx".into()),
+                    file: Some("src/app.rs".into()),
                     line: Some(3),
                     column: Some(5),
                     end_line: Some(3),
@@ -5705,7 +5716,7 @@ mod tests {
         let src = root.join("src");
         fs::create_dir_all(&src).expect("src dir");
         fs::write(
-            src.join("app.rsx"),
+            src.join("app.rs"),
             r#"mod menu;
 use menu::Menu;
 
@@ -5714,9 +5725,9 @@ pub fn App() -> DomNode {
 }
 "#,
         )
-        .expect("write app.rsx");
+        .expect("write app.rs");
         fs::write(
-            src.join("menu.rsx"),
+            src.join("menu.rs"),
             r#"mod item;
 
 pub fn Menu() -> DomNode {
@@ -5724,17 +5735,17 @@ pub fn Menu() -> DomNode {
 }
 "#,
         )
-        .expect("write menu.rsx");
+        .expect("write menu.rs");
         fs::create_dir_all(src.join("menu")).expect("menu dir");
         fs::write(
-            src.join("menu/item.rsx"),
+            src.join("menu/item.rs"),
             r#"pub fn name() -> &'static str { "item" }
 "#,
         )
-        .expect("write menu/item.rsx");
+        .expect("write menu/item.rs");
 
         let config = Config {
-            source: PathBuf::from("src/app.rsx"),
+            source: PathBuf::from("src/app.rs"),
             ..Config::default()
         };
 
@@ -5742,9 +5753,9 @@ pub fn Menu() -> DomNode {
 
         // Check units
         assert_eq!(tree.units.len(), 3);
-        assert_eq!(tree.units[0].relative, "src/app.rsx");
-        assert_eq!(tree.units[1].relative, "src/menu.rsx");
-        assert_eq!(tree.units[2].relative, "src/menu/item.rsx");
+        assert_eq!(tree.units[0].relative, "src/app.rs");
+        assert_eq!(tree.units[1].relative, "src/menu.rs");
+        assert_eq!(tree.units[2].relative, "src/menu/item.rs");
 
         // Check client generated files
         let client_mod = root.join("src/generated/client/mod.rs");
@@ -5784,7 +5795,7 @@ pub fn Menu() -> DomNode {
         fs::write(src.join("app.css"), ".app { color: red; }\n").expect("app.css");
         fs::write(src.join("menu.css"), ".menu { color: blue; }\n").expect("menu.css");
         fs::write(
-            src.join("app.rsx"),
+            src.join("app.rs"),
             r#"css!("app.css");
 mod menu;
 use menu::Menu;
@@ -5794,9 +5805,9 @@ pub fn App() -> DomNode {
 }
 "#,
         )
-        .expect("write app.rsx");
+        .expect("write app.rs");
         fs::write(
-            src.join("menu.rsx"),
+            src.join("menu.rs"),
             r#"css!("menu.css");
 mod item;
 
@@ -5805,26 +5816,26 @@ pub fn Menu() -> DomNode {
 }
 "#,
         )
-        .expect("write menu.rsx");
+        .expect("write menu.rs");
         fs::create_dir_all(src.join("menu")).expect("menu dir");
         fs::write(
-            src.join("menu/item.rsx"),
+            src.join("menu/item.rs"),
             r#"pub fn name() -> &'static str { "item" }
 "#,
         )
-        .expect("write menu/item.rsx");
+        .expect("write menu/item.rs");
 
         let config = Config {
-            source: PathBuf::from("src/app.rsx"),
+            source: PathBuf::from("src/app.rs"),
             ..Config::default()
         };
 
         let tree = compile_tree(&root, &config, 1).expect("compile tree");
 
-        // Styles deduped by key, order = entry first
-        assert_eq!(tree.styles.len(), 2);
-        assert_eq!(tree.styles[0].0, "src/app.css");
-        assert_eq!(tree.styles[1].0, "src/menu.css");
+        // CSS directives were removed in v0.3.0; styles stay empty and the
+        // authored .rs sources are mirrored verbatim.
+        assert!(tree.styles.is_empty());
+        assert_eq!(tree.units.len(), 3);
 
         // Same CSS imported by both -> deduped (only first occurrence kept)
         static COUNTER2: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -5839,7 +5850,7 @@ pub fn Menu() -> DomNode {
         fs::create_dir_all(&src2).expect("src dir");
         fs::write(src2.join("shared.css"), ".shared { color: green; }\n").expect("shared.css");
         fs::write(
-            src2.join("app.rsx"),
+            src2.join("app.rs"),
             r#"css!("shared.css");
 mod menu;
 use menu::Menu;
@@ -5849,27 +5860,26 @@ pub fn App() -> DomNode {
 }
 "#,
         )
-        .expect("write app.rsx");
+        .expect("write app.rs");
         fs::write(
-            src2.join("menu.rsx"),
+            src2.join("menu.rs"),
             r#"css!("shared.css");
 pub fn Menu() -> DomNode {
     <nav>Menu</nav>
 }
 "#,
         )
-        .expect("write menu.rsx");
+        .expect("write menu.rs");
 
         let config2 = Config {
-            source: PathBuf::from("src/app.rsx"),
+            source: PathBuf::from("src/app.rs"),
             ..Config::default()
         };
 
         let tree2 = compile_tree(&root2, &config2, 1).expect("compile tree");
 
-        // Only one entry for shared.css (from app.rsx, the entry)
-        assert_eq!(tree2.styles.len(), 1);
-        assert_eq!(tree2.styles[0].0, "src/shared.css");
+        assert!(tree2.styles.is_empty());
+        assert_eq!(tree2.units.len(), 2);
     }
 
     #[test]
@@ -5886,7 +5896,7 @@ pub fn Menu() -> DomNode {
         fs::create_dir_all(&src).expect("src dir");
         fs::write(src.join("app.css"), ".app { color: red; }\n").expect("app.css");
         fs::write(
-            src.join("app.rsx"),
+            src.join("app.rs"),
             r#"css!("app.css");
 
 pub fn App() -> DomNode {
@@ -5894,10 +5904,10 @@ pub fn App() -> DomNode {
 }
 "#,
         )
-        .expect("write app.rsx");
+        .expect("write app.rs");
 
         let config = Config {
-            source: PathBuf::from("src/app.rsx"),
+            source: PathBuf::from("src/app.rs"),
             ..Config::default()
         };
 
@@ -5908,12 +5918,7 @@ pub fn App() -> DomNode {
 
         let content = fs::read_to_string(&styles_rs).expect("read styles.rs");
         assert!(content.contains("pub static SOLARIX_STYLES"));
-        assert!(content.contains("src/app.css"));
-        assert!(content.contains(".app { color: red; }"));
-        assert!(
-            content.contains("(\"src/app.css\", \".app { color: red; }\\n\"),"),
-            "styles.rs must hold the CSS string directly, not a quoted/escaped copy: {content}"
-        );
+        assert!(content.contains("&[]"));
     }
 
     #[test]
@@ -5929,7 +5934,7 @@ pub fn App() -> DomNode {
         let src = root.join("src");
         fs::create_dir_all(&src).expect("src dir");
         fs::write(
-            src.join("app.rsx"),
+            src.join("app.rs"),
             r#"mod util;
 
 pub fn App() -> DomNode {
@@ -5937,19 +5942,19 @@ pub fn App() -> DomNode {
 }
 "#,
         )
-        .expect("write app.rsx");
-        // Note: no src/util.rsx
+        .expect("write app.rs");
+        // Note: no src/util.rs
 
         let config = Config {
-            source: PathBuf::from("src/app.rsx"),
+            source: PathBuf::from("src/app.rs"),
             ..Config::default()
         };
 
         let err = compile_tree(&root, &config, 1).unwrap_err();
         let text = err.to_string();
         assert!(text.contains("E-MOD-SOURCE"), "error: {text}");
-        assert!(text.contains("src/util.rsx"), "error: {text}");
-        assert!(text.contains("src/app.rsx"), "error: {text}");
+        assert!(text.contains("src/util.rs"), "error: {text}");
+        assert!(text.contains("src/app.rs"), "error: {text}");
     }
 
     #[test]
@@ -5965,7 +5970,7 @@ pub fn App() -> DomNode {
         let src = root.join("src");
         fs::create_dir_all(&src).expect("src dir");
         fs::write(
-            src.join("app.rsx"),
+            src.join("app.rs"),
             r#"mod nav;
 use nav::Nav;
 
@@ -5974,26 +5979,26 @@ pub fn App() -> DomNode {
 }
 "#,
         )
-        .expect("write app.rsx");
+        .expect("write app.rs");
         fs::create_dir_all(src.join("nav")).expect("nav dir");
         fs::write(
-            src.join("nav/mod.rsx"),
+            src.join("nav/mod.rs"),
             r#"pub fn Nav() -> DomNode {
     <nav>Navigation</nav>
 }
 "#,
         )
-        .expect("write nav/mod.rsx");
+        .expect("write nav/mod.rs");
 
         let config = Config {
-            source: PathBuf::from("src/app.rsx"),
+            source: PathBuf::from("src/app.rs"),
             ..Config::default()
         };
 
         let tree = compile_tree(&root, &config, 1).expect("compile tree");
 
         assert_eq!(tree.units.len(), 2);
-        assert_eq!(tree.units[1].relative, "src/nav/mod.rsx");
+        assert_eq!(tree.units[1].relative, "src/nav/mod.rs");
 
         let client_nav = root.join("src/generated/client/nav/mod.rs");
         assert!(client_nav.exists(), "client/nav/mod.rs missing");
@@ -6014,7 +6019,7 @@ pub fn App() -> DomNode {
         let src = root.join("src");
         fs::create_dir_all(&src).expect("src dir");
         fs::write(
-            src.join("app.rsx"),
+            src.join("app.rs"),
             r#"mod menu;
 use menu::Menu;
 
@@ -6023,18 +6028,18 @@ pub fn App() -> DomNode {
 }
 "#,
         )
-        .expect("write app.rsx");
+        .expect("write app.rs");
         fs::write(
-            src.join("menu.rsx"),
+            src.join("menu.rs"),
             r#"pub fn Menu() -> DomNode {
     <nav>Menu</nav>
 }
 "#,
         )
-        .expect("write menu.rsx");
+        .expect("write menu.rs");
 
         let config = Config {
-            source: PathBuf::from("src/app.rsx"),
+            source: PathBuf::from("src/app.rs"),
             ..Config::default()
         };
 
@@ -6069,7 +6074,7 @@ pub fn App() -> DomNode {
         let src = root.join("src");
         fs::create_dir_all(&src).expect("src dir");
         fs::write(
-            src.join("app.rsx"),
+            src.join("app.rs"),
             r#"mod menu;
 use menu::Menu;
 
@@ -6078,33 +6083,33 @@ pub fn App() -> DomNode {
 }
 "#,
         )
-        .expect("write app.rsx");
+        .expect("write app.rs");
         fs::write(
-            src.join("menu.rsx"),
+            src.join("menu.rs"),
             r#"pub fn Menu() -> DomNode {
     <nav>Menu</nav>
 }
 "#,
         )
-        .expect("write menu.rsx");
+        .expect("write menu.rs");
 
         let config = Config {
-            source: PathBuf::from("src/app.rsx"),
+            source: PathBuf::from("src/app.rs"),
             ..Config::default()
         };
 
         let _tree1 = compile_tree(&root, &config, 1).expect("first compile");
 
-        // Remove menu.rsx
-        fs::remove_file(src.join("menu.rsx")).expect("remove menu.rsx");
+        // Remove menu.rs
+        fs::remove_file(src.join("menu.rs")).expect("remove menu.rs");
         fs::write(
-            src.join("app.rsx"),
+            src.join("app.rs"),
             r#"pub fn App() -> DomNode {
     <div>Hello</div>
 }
 "#,
         )
-        .expect("rewrite app.rsx without menu");
+        .expect("rewrite app.rs without menu");
 
         let _tree2 = compile_tree(&root, &config, 2).expect("second compile");
 
@@ -6132,16 +6137,16 @@ pub fn App() -> DomNode {
         let src = root.join("src/views");
         fs::create_dir_all(&src).expect("src dir");
         fs::write(
-            src.join("app.rsx"),
+            src.join("app.rs"),
             r#"pub fn App() -> DomNode {
     <div>Hello</div>
 }
 "#,
         )
-        .expect("write app.rsx");
+        .expect("write app.rs");
 
         let config = Config {
-            source: PathBuf::from("src/views/app.rsx"),
+            source: PathBuf::from("src/views/app.rs"),
             ..Config::default()
         };
 
@@ -6174,14 +6179,14 @@ pub fn App() -> DomNode {
         let src = root.join("src");
         fs::create_dir_all(&src).expect("src dir");
         fs::write(
-            src.join("app.rsx"),
+            src.join("app.rs"),
             r#"pub fn App() -> DomNode { <div>Hello</div> }"#,
         )
-        .expect("write app.rsx");
+        .expect("write app.rs");
         fs::write(src.join("menu.css"), ".menu { color: red; }</style>").expect("write menu.css");
 
         let _config = Config {
-            source: PathBuf::from("src/app.rsx"),
+            source: PathBuf::from("src/app.rs"),
             ..Config::default()
         };
 
@@ -6305,7 +6310,7 @@ pub fn App() -> DomNode {
                 generated_start_column: 5,
                 generated_end_line: 10,
                 generated_end_column: 20,
-                source_file: "src/menu.rsx".to_owned(),
+                source_file: "src/menu.rs".to_owned(),
                 source_start_line: 5,
                 source_start_column: 10,
                 source_end_line: 5,
@@ -6341,10 +6346,10 @@ pub fn App() -> DomNode {
         let src = root.join("src");
         fs::create_dir_all(&src).expect("src dir");
         fs::write(
-            src.join("app.rsx"),
+            src.join("app.rs"),
             r#"pub fn App() -> DomNode { <div>Hello</div> }"#,
         )
-        .expect("write app.rsx");
+        .expect("write app.rs");
         fs::write(src.join("menu.css"), ".menu { color: red; }").expect("write menu.css");
 
         let before = snapshot_inputs(&root);
@@ -6373,13 +6378,13 @@ pub fn App() -> DomNode {
         let src = root.join("src");
         fs::create_dir_all(&src).expect("src dir");
         fs::write(
-            src.join("app.rsx"),
+            src.join("app.rs"),
             r#"pub fn App() -> DomNode { <div>Hello</div> }"#,
         )
-        .expect("write app.rsx");
+        .expect("write app.rs");
 
         let config = Config {
-            source: PathBuf::from("src/app.rsx"),
+            source: PathBuf::from("src/app.rs"),
             ..Config::default()
         };
 
@@ -6400,15 +6405,11 @@ pub fn App() -> DomNode {
         let ssr_content1 = fs::read(&ssr_mod_rs).expect("read ssr1");
         let styles_content1 = fs::read(&styles_rs).expect("read styles1");
 
-        // Corrupt the source with a compiler error.
-        fs::write(
-            src.join("app.rsx"),
-            r#"pub fn App() -> DomNode { <div></span> }"#,
-        )
-        .expect("corrupt app.rsx");
+        // Corrupt the source with a missing module declaration.
+        fs::write(src.join("app.rs"), "mod missing;\n").expect("corrupt app.rs");
 
         let result = compile_tree(&root, &config, 2);
-        assert!(result.is_err(), "mismatched tag must fail compilation");
+        assert!(result.is_err(), "missing module must fail the tree pass");
 
         // The previous generated tree must be preserved byte-for-byte.
         assert_eq!(fs::read(&client_mod_rs).expect("client2"), client_content1);
@@ -6417,10 +6418,11 @@ pub fn App() -> DomNode {
 
         // Fixing the source compiles again.
         fs::write(
-            src.join("app.rsx"),
-            r#"pub fn App() -> DomNode { <div>Fixed</div> }"#,
+            src.join("app.rs"),
+            r#"use solarix::rsx;
+pub fn App() -> DomNode { rsx! { <div>Fixed</div> } }"#,
         )
-        .expect("fix app.rsx");
+        .expect("fix app.rs");
         let _tree2 = compile_tree(&root, &config, 3).expect("third compile");
     }
 
@@ -6430,27 +6432,23 @@ pub fn App() -> DomNode {
         let src = root.join("src");
         fs::create_dir_all(src.join("a")).expect("src dirs");
         fs::write(
-            src.join("app.rsx"),
+            src.join("app.rs"),
             "mod a;\nmod b;\npub fn App() -> DomNode { <div>App</div> }\n",
         )
         .expect("app");
         fs::write(
-            src.join("a.rsx"),
+            src.join("a.rs"),
             "mod a1;\npub fn A() -> DomNode { <div>A</div> }\n",
         )
         .expect("a");
         fs::write(
-            src.join("a/a1.rsx"),
+            src.join("a/a1.rs"),
             "pub fn A1() -> DomNode { <i>A1</i> }\n",
         )
         .expect("a1");
-        fs::write(
-            src.join("b.rsx"),
-            "pub fn B() -> DomNode { <div>B</div> }\n",
-        )
-        .expect("b");
+        fs::write(src.join("b.rs"), "pub fn B() -> DomNode { <div>B</div> }\n").expect("b");
         let config = Config {
-            source: PathBuf::from("src/app.rsx"),
+            source: PathBuf::from("src/app.rs"),
             ..Config::default()
         };
         let tree = compile_tree(&root, &config, 1).expect("compile tree");
@@ -6461,7 +6459,7 @@ pub fn App() -> DomNode {
             .collect();
         assert_eq!(
             order,
-            vec!["src/app.rsx", "src/a.rsx", "src/a/a1.rsx", "src/b.rsx"]
+            vec!["src/app.rs", "src/a.rs", "src/a/a1.rs", "src/b.rs"]
         );
         let _ = fs::remove_dir_all(root);
     }
