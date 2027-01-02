@@ -6,7 +6,7 @@
 
 > **Status: pre-alpha.** Solarix is under active development. APIs, syntax, protocols, and behavior can change without notice. Do not use it in production.
 
-**Development contract:** v0.3.0 · **Targets:** WASM client + native Rust SSR · **Edition:** Rust 2024
+**Development contract:** v0.4.0 · **Targets:** WASM client + native Rust SSR · **Edition:** Rust 2024
 
 Solarix is a web UI library in Rust. Markup is written with the `rsx!` procedural
 macro inside ordinary `.rs` files. `rsx!` expands to ordinary Rust for two
@@ -42,7 +42,7 @@ Read in this order. MUST/MUST NOT are normative.
 | Document | Responsibility |
 |---|---|
 | `AGENTS.md` | Rules for agents and automated contributors |
-| `IMPLEMENTATION_CONTRACT_ADDENDUM.md` | Resolved contract decisions, including v0.3.0 |
+| `IMPLEMENTATION_CONTRACT_ADDENDUM.md` | Resolved contract decisions, including v0.4.0 |
 | `COMPILER_SPEC.md` | `rsx!` macro, parser, diagnostics, client/SSR code generation |
 | `COMPONENT_MODEL_SPEC.md` | Components, props, moves, ownership, `Children`, `SpreadProps`, context, store |
 | `REACTIVITY_SPEC.md` | Signals, effects, dependencies, borrow-safe notification |
@@ -57,7 +57,7 @@ Read in this order. MUST/MUST NOT are normative.
 
 The generated reader copy is `SOLARIX_ALL_SPECS.md`.
 
-`MIGRATION_GUIDE_v0.3.0.md` explains how to move from the previous file-based
+`MIGRATION_GUIDE_v0.4.0.md` explains how to move from the previous file-based
 markup workflow to `rsx!` in `.rs` files.
 
 ## Packages
@@ -153,7 +153,7 @@ Apache-2.0 (see `LICENSE`).
 # Document: IMPLEMENTATION_CONTRACT_ADDENDUM.md
 # Implementation Contract Addendum
 
-**Version:** 0.3.0 development contract · **Status:** Normative extension of the frozen v0.1.0 runtime contract
+**Version:** 0.4.0 development contract · **Status:** Normative extension of the frozen v0.1.0 runtime contract
 
 ## 1. Conflicts resolved
 
@@ -234,14 +234,14 @@ activation.
 
 Any MUST-level change requires updating the relevant spec, plan, questionnaire, examples, and tests in one change set.
 
-## 4. v0.3.0 development workflow
+## 4. v0.4.0 development workflow
 
-The v0.3.0 branch implements the `rsx!` procedural macro workflow without
+The v0.4.0 branch implements the `rsx!` procedural macro workflow without
 changing the v0.1.0 rendering architecture. `DEV_SERVER_SPEC.md` is normative
 for the host development process, watcher, browser diagnostics, reload,
 root-level hot replacement, and the production build.
 
-The following rules are fixed for v0.3.0:
+The following rules are fixed for v0.4.0:
 
 1. The workspace has six packages: `solarix-reactivity`, `solarix-ssr`,
    `solarix-macros`, `solarix-dom`, `solarix`, and `solarix-cli`. There is no
@@ -290,8 +290,8 @@ The following rules are fixed for v0.3.0:
     dynamic ranges with stable anchors; no page state survives a route change.
     The development server falls back unknown paths to the `index.html` shell
     for client-side routing.
-14. The coordinated package release is `0.3.0` for all six packages. The
-    complete v0.3.0 release gates must pass before publication. The browser
+14. The coordinated package release is `0.4.0` for all six packages. The
+    complete v0.4.0 release gates must pass before publication. The browser
     may retain an internal compiled WASM module; only active instances,
     closures, listeners, effects, and root references are required to become
     inactive and unreachable from the application.
@@ -359,16 +359,16 @@ Fragments, keyed reconciliation, Suspense/streaming SSR, granular hydration,
 event delegation, native desktop/mobile, `Send`/`Sync`, and automatic
 field-expanding prop spreading remain out of scope.
 
-The complete v0.3.0 release gates must pass before publication. See
-`MIGRATION_GUIDE_v0.3.0.md` for migration guidance.
+The complete v0.4.0 release gates must pass before publication. See
+`MIGRATION_GUIDE_v0.4.0.md` for migration guidance.
 
 ---
 # Document: COMPILER_SPEC.md
-# Compiler Specification (v0.3.0 — `rsx!` proc macro)
+# Compiler Specification (v0.4.0 — `rsx!` proc macro)
 
 ## 1. Responsibility
 
-In v0.3.0 the public markup entry point is the `rsx!` procedural macro in
+In v0.4.0 the public markup entry point is the `rsx!` procedural macro in
 `solarix-macros`. It parses JSX-like markup tokens and emits ordinary Rust
 inline during `rustc` compilation. There is no separate markup compiler crate
 or binary. `rustc` expands `rsx!` and reports diagnostics directly.
@@ -460,7 +460,7 @@ and invalid spread syntax.
   `E-ROUTE-MULTIPLE-ROUTERS`.
 - Identical source produces deterministic output.
 
-## 6. v0.3.0 authoring and CLI generation
+## 6. v0.4.0 authoring and CLI generation
 
 - Markup is authored inside `rsx! { ... }` in ordinary `.rs` source files.
   Authors use native Rust `mod` declarations, `include_str!`, and other normal
@@ -482,7 +482,7 @@ and invalid spread syntax.
 - Examples and scaffold compile for both `wasm32-unknown-unknown` and native.
 
 
-## v0.3.0 context provider lowering
+## v0.4.0 context provider lowering
 
 - `<ctx.Provider value={expr}>children</ctx.Provider>` is recognized as a
   special component when the tag ends in `.Provider` and the prefix is a Rust
@@ -589,7 +589,7 @@ Client components return WASM-only `DomNode`; SSR components return the native S
 
 Moved prop reused; prop expression evaluated twice; children supplied without field; children consumed twice; invalid borrowed temporary; wrong target node type; unknown/missing fields.
 
-## 8. v0.3.0 additions
+## 8. v0.4.0 additions
 
 - **`rsx!` authoring**: markup is written as `rsx! { ... }` inside `.rs` files.
 - **`SpreadProps`**: opt-in trait in `solarix::props`:
@@ -1133,16 +1133,16 @@ Nested teardown; repeated dispose; parent-before-child; disposal while queued/du
 
 ---
 # Document: DEV_SERVER_SPEC.md
-# Solarix v0.3.0 — Development Server and Build Workflow Specification
+# Solarix v0.4.0 — Development Server and Build Workflow Specification
 
-**Status:** normative contract for the `v0.3.0` release branch. The v0.1.0
-runtime contract remains the baseline and the v0.3.0 `rsx!` macro workflow is
+**Status:** normative contract for the `v0.4.0` release branch. The v0.1.0
+runtime contract remains the baseline and the v0.4.0 `rsx!` macro workflow is
 normative. The release gates in §26 pass in CI, so the features in this
 document are implemented.
 
 ## 1. Purpose
 
-The v0.3.0 workflow makes a Solarix application usable locally with one
+The v0.4.0 workflow makes a Solarix application usable locally with one
 command while preserving the runtime architecture:
 
 - `rsx! { ... }` expands into ordinary Rust inside `rustc` through
@@ -1159,7 +1159,7 @@ development tooling and is not a production runtime guarantee.
 
 ## 2. Package architecture
 
-Solarix v0.3.0 is organized into six packages:
+Solarix v0.4.0 is organized into six packages:
 
 | Package | Responsibility |
 |---|---|
@@ -1183,7 +1183,7 @@ dependencies must not be added to the runtime crates or transitively to the
 The official first-use workflow is:
 
 ```bash
-cargo install solarix-cli --version 0.3.0 --locked
+cargo install solarix-cli --version 0.4.0 --locked
 solarix new my-app
 cd my-app
 cargo run
@@ -1213,7 +1213,7 @@ configured in `solarix.toml` (see section 17).
 
 The scaffold is the supported way to make `cargo run` start the Solarix
 development workflow. `cargo solarix dev` is not a required command or a
-second canonical workflow in v0.3.0.
+second canonical workflow in v0.4.0.
 
 `cargo run` MUST start a host-side process, bind by default to
 `127.0.0.1:3000`, print the URL, and remain running until explicitly stopped.
@@ -1323,7 +1323,7 @@ cargo run -- --open
 options fail. `solarix dev` and `solarix build` reject a missing or mismatched
 `.solarix/scaffold-version` marker or legacy `include!("generated/app_client.rs")`
 / `include!("../generated/app_ssr.rs")` paths with `E-SCAFFOLD-STALE` pointing
-to `MIGRATION_GUIDE_v0.3.0.md`.
+to `MIGRATION_GUIDE_v0.4.0.md`.
 
 ## 6. Development process
 
@@ -1684,7 +1684,7 @@ showing the overlay.
 
 ## 15. Reload and hot replacement
 
-The v0.3.0 hot replacement contract is root-scoped:
+The v0.4.0 hot replacement contract is root-scoped:
 
 ```text
 active root
@@ -1705,7 +1705,7 @@ root references MUST no longer execute after disposal. The browser may retain
 an internal compiled `WebAssembly.Module`; module memory reclamation is not a
 Solarix-observable guarantee.
 
-The v0.3.0 HMR mode does not preserve:
+The v0.4.0 HMR mode does not preserve:
 
 - component identity;
 - keyed list identity;
@@ -1715,7 +1715,7 @@ The v0.3.0 HMR mode does not preserve:
 - arbitrary application state.
 
 There is no automatic state serialization or private-runtime introspection in
-v0.3.0. Client-only changes use root HMR. SSR or HTML-shell changes use full
+v0.4.0. Client-only changes use root HMR. SSR or HTML-shell changes use full
 page reload after the new SSR child is healthy. A failed HMR falls back to
 full reload.
 
@@ -1830,18 +1830,18 @@ addition.
 The coordinated release is:
 
 ```text
-solarix              0.3.0
-solarix-reactivity   0.3.0
-solarix-dom          0.3.0
-solarix-ssr          0.3.0
-solarix-macros       0.3.0
-solarix-cli          0.3.0
+solarix              0.4.0
+solarix-reactivity   0.4.0
+solarix-dom          0.4.0
+solarix-ssr          0.4.0
+solarix-macros       0.4.0
+solarix-cli          0.4.0
 ```
 
 Every gate must pass before publication. Synchronized versions prevent
 generated code from being incompatible with the runtime.
 
-## 19. Required v0.3.0 tests
+## 19. Required v0.4.0 tests
 
 ### CLI and configuration
 
@@ -1914,9 +1914,9 @@ The CI browser gate must exercise the actual scaffold, execute `cargo run`,
 open the local URL, change an `.rs` file, observe HMR, introduce a syntax
 error, verify the overlay, fix the source, and verify recovery.
 
-## 20. Explicit v0.3.0 boundaries
+## 20. Explicit v0.4.0 boundaries
 
-The v0.3.0 workflow does not add:
+The v0.4.0 workflow does not add:
 
 - Virtual DOM or tree diffing;
 - fragments or multiple component roots;
@@ -1953,7 +1953,7 @@ between client and SSR.
 {
   "protocol": "solarix-dev/v1",
   "generation": 12,
-  "compiler_version": "0.3.0",
+  "compiler_version": "0.4.0",
   "marker_protocol": "solarix:v1",
   "websocket_token": "...",
   "client_changed": true,
@@ -2022,7 +2022,7 @@ after `dispose`. If the new module fails to load or construct, the browser
 performs a full reload against the last successful generation. A failed build
 never changes the active generation.
 
-## 26. Reproducible v0.3.0 gate
+## 26. Reproducible v0.4.0 gate
 
 The end-to-end gate runs in a temporary directory with a fixed timeout, a
 readiness request, a browser that supports WebAssembly and WebSocket, and a
@@ -2034,16 +2034,16 @@ browser versions and fails if any child process remains.
 
 The repository gates are:
 
-- `scripts/verify-v030-e2e.sh` for the host, HTTP, failure-preservation,
+- `scripts/verify-v040-e2e.sh` for the host, HTTP, failure-preservation,
   multi-file native `mod` components, production build, and WebSocket flow;
-- `scripts/verify-v030-browser-e2e.sh` for Chrome mount and root HMR;
-- `scripts/verify-v030-production.sh` for production WASM dependencies and
+- `scripts/verify-v040-browser-e2e.sh` for Chrome mount and root HMR;
+- `scripts/verify-v040-production.sh` for production WASM dependencies and
   production exclusion;
-- `scripts/verify-v030-release.sh` for package/install and the
+- `scripts/verify-v040-release.sh` for package/install and the
   `cargo publish --dry-run` publication rehearsal;
-- `scripts/verify-v030-build.sh` for `solarix build` output structure,
+- `scripts/verify-v040-build.sh` for `solarix build` output structure,
   production binary serving, and browser hydration of the static export;
-- `scripts/verify-v030-router.sh` for route matching, `use_params()`,
+- `scripts/verify-v040-router.sh` for route matching, `use_params()`,
   `use_query()`, `<Link>` navigation with `pushState`, `popstate`, scroll
   restoration, client guards, page replacement disposal, SSR route rendering,
   hydration parity, and development server SPA fallback.
@@ -2086,7 +2086,7 @@ tests in the repository:
    restoration, client guards, page replacement disposal, SSR route rendering,
    hydration parity, and development server SPA fallback.
 
-The v0.3.0 release MUST NOT be declared complete when a gate is only manually
+The v0.4.0 release MUST NOT be declared complete when a gate is only manually
 observed or documented without an automated assertion.
 
 ---

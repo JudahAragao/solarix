@@ -1,4 +1,4 @@
-> Historical planning document. The v0.3.0 contract replaces `.rsx` files and `solarix-c` with the `rsx!` macro in `.rs` files. See `MIGRATION_GUIDE_v0.3.0.md` and `AGENTS.md` for the current rules.
+> Historical planning document. The v0.3.0 contract replaces `.rsx` files and `solarix-c` with the `rsx!` macro in `.rs` files. See `MIGRATION_GUIDE_v0.4.0.md` and `AGENTS.md` for the current rules.
 
 # Solarix — Implementation Decisions Questionnaire
 

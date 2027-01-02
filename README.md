@@ -2,7 +2,7 @@
 
 > **Status: pre-alpha.** Solarix is under active development. APIs, syntax, protocols, and behavior can change without notice. Do not use it in production.
 
-**Development contract:** v0.3.0 · **Targets:** WASM client + native Rust SSR · **Edition:** Rust 2024
+**Development contract:** v0.4.0 · **Targets:** WASM client + native Rust SSR · **Edition:** Rust 2024
 
 Solarix is a web UI library in Rust. Markup is written with the `rsx!` procedural
 macro inside ordinary `.rs` files. `rsx!` expands to ordinary Rust for two
@@ -38,7 +38,7 @@ Read in this order. MUST/MUST NOT are normative.
 | Document | Responsibility |
 |---|---|
 | `AGENTS.md` | Rules for agents and automated contributors |
-| `IMPLEMENTATION_CONTRACT_ADDENDUM.md` | Resolved contract decisions, including v0.3.0 |
+| `IMPLEMENTATION_CONTRACT_ADDENDUM.md` | Resolved contract decisions, including v0.4.0 |
 | `COMPILER_SPEC.md` | `rsx!` macro, parser, diagnostics, client/SSR code generation |
 | `COMPONENT_MODEL_SPEC.md` | Components, props, moves, ownership, `Children`, `SpreadProps`, context, store |
 | `REACTIVITY_SPEC.md` | Signals, effects, dependencies, borrow-safe notification |
@@ -53,7 +53,7 @@ Read in this order. MUST/MUST NOT are normative.
 
 The generated reader copy is `SOLARIX_ALL_SPECS.md`.
 
-`MIGRATION_GUIDE_v0.3.0.md` explains how to move from the previous file-based
+`MIGRATION_GUIDE_v0.4.0.md` explains how to move from the previous file-based
 markup workflow to `rsx!` in `.rs` files.
 
 ## Packages

@@ -1,8 +1,8 @@
-# Compiler Specification (v0.3.0 — `rsx!` proc macro)
+# Compiler Specification (v0.4.0 — `rsx!` proc macro)
 
 ## 1. Responsibility
 
-In v0.3.0 the public markup entry point is the `rsx!` procedural macro in
+In v0.4.0 the public markup entry point is the `rsx!` procedural macro in
 `solarix-macros`. It parses JSX-like markup tokens and emits ordinary Rust
 inline during `rustc` compilation. There is no separate markup compiler crate
 or binary. `rustc` expands `rsx!` and reports diagnostics directly.
@@ -94,7 +94,7 @@ and invalid spread syntax.
   `E-ROUTE-MULTIPLE-ROUTERS`.
 - Identical source produces deterministic output.
 
-## 6. v0.3.0 authoring and CLI generation
+## 6. v0.4.0 authoring and CLI generation
 
 - Markup is authored inside `rsx! { ... }` in ordinary `.rs` source files.
   Authors use native Rust `mod` declarations, `include_str!`, and other normal
@@ -116,7 +116,7 @@ and invalid spread syntax.
 - Examples and scaffold compile for both `wasm32-unknown-unknown` and native.
 
 
-## v0.3.0 context provider lowering
+## v0.4.0 context provider lowering
 
 - `<ctx.Provider value={expr}>children</ctx.Provider>` is recognized as a
   special component when the tag ends in `.Provider` and the prefix is a Rust

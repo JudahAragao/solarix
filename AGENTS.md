@@ -1,7 +1,7 @@
 # AGENTS.md — Solarix
 
 **Project:** Solarix
-**Target contract:** v0.3.0 `rsx!` workflow, preserving the v0.1.0 runtime contract
+**Target contract:** v0.4.0 `cargo-solarix` workflow, preserving the v0.1.0 runtime contract
 **Rust edition:** 2024
 **Targets:** WASM client + native Rust SSR
 **Document status:** normative rules for AI agents and automated contributors.
@@ -371,12 +371,13 @@ The following items are explicitly out of scope. Do not introduce them for conve
 
 A future idea may be recorded as a proposal, but it must not enter the implementation without an explicit decision and contract update.
 
-### 11.1 v0.3.0 development tooling
+### 11.1 v0.4.0 development tooling
 
-The v0.3.0 branch is authorized to implement the development workflow in
-`DEV_SERVER_SPEC.md` with exactly one new package, `solarix-cli`. That
-host-only package contains the scaffold, supervisor, HTTP server, watcher,
-WebSocket protocol, diagnostics, reload, and root-scoped HMR. Do not split
+The v0.4.0 branch is authorized to implement the development workflow in
+`DEV_SERVER_SPEC.md` with exactly one host-only package, `solarix-cli`. That
+package contains the scaffold, supervisor, HTTP server, watcher, WebSocket
+protocol, diagnostics, reload, root-scoped HMR, and the `cargo-solarix`
+binary that enables the `cargo solarix` subcommand. Do not split
 these responsibilities into additional crates without a new contract
 decision.
 
@@ -422,7 +423,7 @@ back to full reload. The browser may retain an internal compiled WASM module,
 but no old instance, closure, listener, effect, range, or root reference may
 remain active.
 
-The v0.3.0 operational decisions are fixed as follows:
+The v0.4.0 operational decisions are fixed as follows:
 
 - `dispose` releases resources only; `unmount` releases resources and removes
   the exact root DOM node. Root HMR performs both before mounting the new root.
@@ -501,7 +502,7 @@ Before considering v0.1.0 ready, tests must exist for:
 - Hydration with missing, duplicate, reordered markers, incorrect types, and extra nodes.
 - Hydration failure without active listeners or duplicated DOM.
 
-Before considering v0.3.0 ready, tests must also exist for:
+Before considering v0.4.0 ready, tests must also exist for:
 
 - `solarix new`, `solarix init`, and scaffolded `cargo run` startup;
 - one-source client/SSR generation and atomic asset publication;
@@ -513,21 +514,21 @@ Before considering v0.3.0 ready, tests must also exist for:
 - disposal of old effects, listeners, ranges, callbacks, and root handles;
 - production exclusion of watcher, WebSocket, overlay, reload, HMR, and source
   diagnostics.
-- `scripts/verify-v030-e2e.sh` passes for the host workflow and HTTP/WebSocket
+- `scripts/verify-v040-e2e.sh` passes for the host workflow and HTTP/WebSocket
   generation flow;
-- `scripts/verify-v030-browser-e2e.sh` passes with ChromeDriver for real root
+- `scripts/verify-v040-browser-e2e.sh` passes with ChromeDriver for real root
   mount, HMR disposal/activation, and HMR event classification;
-- `scripts/verify-v030-production.sh` passes, proving production WASM
+- `scripts/verify-v040-production.sh` passes, proving production WASM
   dependency and development-identifier exclusion;
-- `scripts/verify-v030-release.sh` passes, packaging all six packages and
+- `scripts/verify-v040-release.sh` passes, packaging all six packages and
   rehearsing publication with `cargo publish --dry-run` for the three base
   packages (`solarix-reactivity`, `solarix-ssr`, `solarix-macros`) plus any
-  dependent package whose `0.3.0` workspace dependencies exist on crates.io
-  (all six once the `0.3.0` versions are published);
-- `scripts/verify-v030-build.sh` passes, proving `solarix build` output
+  dependent package whose `0.4.0` workspace dependencies exist on crates.io
+  (all six once the `0.4.0` versions are published);
+- `scripts/verify-v040-build.sh` passes, proving `solarix build` output
   structure, absence of development material, production binary serving, and
   real browser hydration of the prerendered static export;
-- `scripts/verify-v030-router.sh` passes, proving route matching, parameter
+- `scripts/verify-v040-router.sh` passes, proving route matching, parameter
   capture, query string reading, `<Link>` navigation with `pushState`,
   `popstate`, scroll restoration, client guards, page replacement disposal,
   SSR route rendering, hydration parity, and the development server SPA
