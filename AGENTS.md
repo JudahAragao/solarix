@@ -165,7 +165,7 @@ The public markup entry point is the `rsx!` procedural macro in `solarix-macros`
 - Diagnose malformed/unbalanced tags, mismatched closing names, duplicate attributes/props, void-element children, unterminated slots, empty/unsupported expression categories, unsupported directives/modifiers, invalid spread syntax, and ambiguous `<`.
 - There is no separate markup compiler crate or binary; `rsx!` expands inside `rustc`.
 - Authors use native Rust `mod` declarations, `include_str!`, and other normal Rust mechanisms for source and CSS assets.
-- `solarix-cli` mirrors `.rs` sources into `src/generated/{client,ssr}/`, discovers native `mod name;` declarations, and observes `.rs` and `.css` files.
+- `cargo-solarix` mirrors `.rs` sources into `src/generated/{client,ssr}/`, discovers native `mod name;` declarations, and observes `.rs` and `.css` files.
 
 ## 6. Reactivity and scheduler
 
@@ -374,7 +374,7 @@ A future idea may be recorded as a proposal, but it must not enter the implement
 ### 11.1 v0.4.0 development tooling
 
 The v0.4.0 branch is authorized to implement the development workflow in
-`DEV_SERVER_SPEC.md` with exactly one host-only package, `solarix-cli`. That
+`DEV_SERVER_SPEC.md` with exactly one host-only package, `cargo-solarix`. That
 package contains the scaffold, supervisor, HTTP server, watcher, WebSocket
 protocol, diagnostics, reload, root-scoped HMR, and the `cargo-solarix`
 binary that enables the `cargo solarix` subcommand. Do not split

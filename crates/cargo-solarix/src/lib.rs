@@ -556,7 +556,7 @@ pub fn run_from_env() -> Result<(), DevError> {
         "dev" => run_dev(&mut args),
         "build" => run_build(&mut args),
         "--version" | "-V" => {
-            println!("solarix-cli {}", env!("CARGO_PKG_VERSION"));
+            println!("cargo-solarix {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         "--help" | "-h" => {
@@ -1252,14 +1252,14 @@ fn apply_workspace_root_with(
                 return (relative, content);
             }
             let version = env!("CARGO_PKG_VERSION");
-            let cli = workspace.join("crates/solarix-cli").display().to_string();
+            let cli = workspace.join("crates/cargo-solarix").display().to_string();
             let solarix = workspace.join("crates/solarix").display().to_string();
             let solarix_dom = workspace.join("crates/solarix-dom").display().to_string();
             let solarix_ssr = workspace.join("crates/solarix-ssr").display().to_string();
             let manifest = content
                 .replace(
-                    &format!("solarix-cli = \"{version}\""),
-                    &format!("solarix-cli = {{ path = \"{cli}\" }}"),
+                    &format!("cargo-solarix = \"{version}\""),
+                    &format!("cargo-solarix = {{ path = \"{cli}\" }}"),
                 )
                 .replace(
                     &format!("solarix-dom = {{ version = \"{version}\" }}"),
@@ -1561,7 +1561,7 @@ web-sys = {{ version = "0.3", features = ["AddEventListenerOptions", "Attr", "Do
 wasm-bindgen = "=0.2.131"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-solarix-cli = "{version}"
+cargo-solarix = "{version}"
 solarix = "{version}"
 solarix-ssr = "{version}"
 
@@ -1605,7 +1605,7 @@ mode = "ssr"
         ("public/favicon.svg", r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#ffd7df"/><circle cx="16" cy="16" r="10" fill="#210f14"/></svg>
 "##
         .to_owned()),
-        ("src/main.rs", "fn main() -> Result<(), solarix_cli::DevError> { solarix_cli::run_from_env() }\n".to_owned()),
+        ("src/main.rs", "fn main() -> Result<(), cargo_solarix::DevError> { cargo_solarix::run_from_env() }\n".to_owned()),
         ("src/lib.rs", "#[cfg(target_arch = \"wasm32\")]\nmod client;\n#[cfg(target_arch = \"wasm32\")]\npub use client::{dispose, hydrate, mount, unmount};\n#[cfg(not(target_arch = \"wasm32\"))]\npub mod server;\n".to_owned()),
         ("src/app.rs", r##"#[cfg(target_arch = "wasm32")]
 use solarix_dom::DomNode;
@@ -1733,7 +1733,7 @@ pub fn unmount() -> Result<(), JsValue> {
 }
 "##
         .to_owned()),
-        ("src/server.rs", "pub fn serve_route(render: fn(&str) -> String) -> Result<(), solarix_cli::DevError> {\n    solarix_cli::run_ssr_server(render)\n}\n".to_owned()),
+        ("src/server.rs", "pub fn serve_route(render: fn(&str) -> String) -> Result<(), cargo_solarix::DevError> {\n    cargo_solarix::run_ssr_server(render)\n}\n".to_owned()),
         (
             "src/bin/solarix-ssr.rs",
             format!(
@@ -4436,7 +4436,7 @@ mod tests {
     pub(crate) fn temp_dir(label: &str) -> PathBuf {
         let id = TEMP_COUNTER.fetch_add(1, TestOrdering::SeqCst);
         let path =
-            std::env::temp_dir().join(format!("solarix-cli-{label}-{}-{id}", std::process::id()));
+            std::env::temp_dir().join(format!("cargo-solarix-{label}-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("temp dir");
         path
@@ -5708,7 +5708,7 @@ mod tests {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-compile_tree_modules-{}-{id}",
+            "cargo-solarix-compile_tree_modules-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
@@ -5785,7 +5785,7 @@ pub fn Menu() -> DomNode {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-compile_tree_styles-{}-{id}",
+            "cargo-solarix-compile_tree_styles-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
@@ -5841,7 +5841,7 @@ pub fn Menu() -> DomNode {
         static COUNTER2: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id2 = COUNTER2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root2 = std::env::temp_dir().join(format!(
-            "solarix-cli-compile_tree_styles_dedup-{}-{id2}",
+            "cargo-solarix-compile_tree_styles_dedup-{}-{id2}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root2);
@@ -5887,7 +5887,7 @@ pub fn Menu() -> DomNode {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-compile_tree_styles_rs-{}-{id}",
+            "cargo-solarix-compile_tree_styles_rs-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
@@ -5926,7 +5926,7 @@ pub fn App() -> DomNode {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-compile_tree_missing-{}-{id}",
+            "cargo-solarix-compile_tree_missing-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
@@ -5962,7 +5962,7 @@ pub fn App() -> DomNode {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-compile_tree_dir_form-{}-{id}",
+            "cargo-solarix-compile_tree_dir_form-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
@@ -6011,7 +6011,7 @@ pub fn App() -> DomNode {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-compile_tree_deterministic-{}-{id}",
+            "cargo-solarix-compile_tree_deterministic-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
@@ -6066,7 +6066,7 @@ pub fn App() -> DomNode {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-compile_tree_stale-{}-{id}",
+            "cargo-solarix-compile_tree_stale-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
@@ -6129,7 +6129,7 @@ pub fn App() -> DomNode {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-compile_tree_entry_mod_rs-{}-{id}",
+            "cargo-solarix-compile_tree_entry_mod_rs-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
@@ -6170,7 +6170,7 @@ pub fn App() -> DomNode {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-dev_html_styles-{}-{}",
+            "cargo-solarix-dev_html_styles-{}-{}",
             std::process::id(),
             id
         ));
@@ -6337,7 +6337,7 @@ pub fn App() -> DomNode {
     fn watcher_tracks_css_and_classifies_both_targets() {
         let id = std::sync::atomic::AtomicU64::new(0);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-watcher_css-{}-{}",
+            "cargo-solarix-watcher_css-{}-{}",
             std::process::id(),
             id.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
         ));
@@ -6369,7 +6369,7 @@ pub fn App() -> DomNode {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-gen_failure_restore-{}-{}",
+            "cargo-solarix-gen_failure_restore-{}-{}",
             std::process::id(),
             id
         ));

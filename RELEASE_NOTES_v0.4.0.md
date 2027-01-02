@@ -17,7 +17,7 @@
 - **CLI and scaffold**: `solarix new`/`init` generate `src/app.rs` with `rsx!`,
   watcher tracks `.rs`/.css, tree pass mirrors `.rs` without transpiling, and
   `solarix build` produces `ssr` or `static` output.
-- **`cargo-solarix` binary**: the `solarix-cli` crate now also builds a
+- **`cargo-solarix` binary**: the `cargo-solarix` crate now also builds a
   `cargo-solarix` binary, enabling `cargo solarix new`, `cargo solarix dev`,
   `cargo solarix build`, and `cargo solarix init` — matching the `cargo-dioxus`,
   `cargo-sycamore`, and `cargo-yew` convention.

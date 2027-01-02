@@ -1,5 +1,5 @@
 [package]
-name = "solarix-cli"
+name = "cargo-solarix"
 description = "Solarix host development workflow, scaffold, supervisor and dev protocol."
 version = "0.4.0"
 edition = "2024"

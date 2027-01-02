@@ -5,7 +5,7 @@
 //! `cargo-sycamore` and `cargo-yew`.
 
 fn main() {
-    if let Err(error) = solarix_cli::run_from_env() {
+    if let Err(error) = cargo_solarix::run_from_env() {
         eprintln!("solarix: {error}");
         std::process::exit(1);
     }

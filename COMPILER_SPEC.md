@@ -99,7 +99,7 @@ and invalid spread syntax.
 - Markup is authored inside `rsx! { ... }` in ordinary `.rs` source files.
   Authors use native Rust `mod` declarations, `include_str!`, and other normal
   Rust mechanisms for source and CSS assets.
-- `solarix-cli` mirrors `.rs` source files into `src/generated/{client,ssr}/`
+- `cargo-solarix` mirrors `.rs` source files into `src/generated/{client,ssr}/`
   and discovers native `mod name;` declarations to mirror sibling modules.
   Diagnostics come from `rustc` against the authored `.rs` lines.
 - Macro expansion happens inside `rustc`; there is no separate compiler binary

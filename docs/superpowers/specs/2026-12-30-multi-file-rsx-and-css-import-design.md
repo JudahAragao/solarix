@@ -165,7 +165,7 @@ pub static SOLARIX_STYLES: &[(&str, &str)] = &[("src/menu.css", "…")];
   any `<style data-solarix-css>` whose key is no longer in list
   (css removed between generations).
 - **SSR/dev/production**: existing document assemblers in
-  `solarix-cli` (paths that resolve/inject shell — dev server,
+  `cargo-solarix` (paths that resolve/inject shell — dev server,
   `run_ssr_server`, `render_production_shell`, prerender) now inject
   style tags before `</head>`, same order and key. Content is
   escaped for `<style>` context: every `</` becomes `<\/`
@@ -226,7 +226,7 @@ shim. Scaffold `include!` paths change:
 
 - `include!` pattern validated by spike on project toolchain
   (rust-toolchain.toml); if toolchain changes, scaffold E2E test catches it.
-- Multiple document assembly paths in `solarix-cli`; two points
+- Multiple document assembly paths in `cargo-solarix`; two points
   already mapped (`render_html`, `render_production_shell`), but one
   test per mode (dev ssr on/off, build ssr/static) ensures no path
   misses styles or duplicates them.

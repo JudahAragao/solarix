@@ -67,7 +67,7 @@ markup workflow to `rsx!` in `.rs` files.
 - `crates/solarix-ssr` — native SSR rendering, escaping, markers, state collection, router.
 - `crates/solarix-macros` — the `rsx!` procedural macro.
 - `crates/solarix` — facade crate that re-exports the runtime and `rsx!`.
-- `crates/solarix-cli` — host-only tooling: `solarix new`, `init`, `dev`, `build`.
+- `crates/cargo-solarix` — host-only tooling: `solarix new`, `init`, `dev`, `build`.
 
 ## Development workflow
 
@@ -244,7 +244,7 @@ root-level hot replacement, and the production build.
 The following rules are fixed for v0.4.0:
 
 1. The workspace has six packages: `solarix-reactivity`, `solarix-ssr`,
-   `solarix-macros`, `solarix-dom`, `solarix`, and `solarix-cli`. There is no
+   `solarix-macros`, `solarix-dom`, `solarix`, and `cargo-solarix`. There is no
    separate markup compiler crate or binary.
 2. Markup is written inside `rsx! { ... }` in ordinary `.rs` files.
    `solarix-macros` generates client and SSR Rust inline via `#[cfg]` branches;
@@ -252,7 +252,7 @@ The following rules are fixed for v0.4.0:
 3. `solarix new` creates a one-package consumer scaffold and `cargo run` is the
    only canonical development command after scaffolding. `solarix.toml
    [app] source` points to a `.rs` entrypoint.
-4. `solarix-cli` mirrors `.rs` sources into `src/generated/{client,ssr}/`,
+4. `cargo-solarix` mirrors `.rs` sources into `src/generated/{client,ssr}/`,
    discovers native `mod name;` declarations transitively in depth-first
    source order, and reports `E-MOD-SOURCE` when a declared module has no `.rs`
    or `mod.rs` source. The watcher observes `.rs` and `.css` files.
@@ -350,7 +350,7 @@ versioned by `solarix:v1`.
   duplicate marker strings inside disjoint component/range scopes are resolved
   without ambiguity while duplicates inside one template scope remain errors.
 - Native module trees and CSS assets use ordinary Rust files and includes;
-  `solarix-cli` mirrors `.rs` sources and serves assets without a separate
+  `cargo-solarix` mirrors `.rs` sources and serves assets without a separate
   markup transpiler.
 
 ### 4.3 Out of scope
@@ -465,7 +465,7 @@ and invalid spread syntax.
 - Markup is authored inside `rsx! { ... }` in ordinary `.rs` source files.
   Authors use native Rust `mod` declarations, `include_str!`, and other normal
   Rust mechanisms for source and CSS assets.
-- `solarix-cli` mirrors `.rs` source files into `src/generated/{client,ssr}/`
+- `cargo-solarix` mirrors `.rs` source files into `src/generated/{client,ssr}/`
   and discovers native `mod name;` declarations to mirror sibling modules.
   Diagnostics come from `rustc` against the authored `.rs` lines.
 - Macro expansion happens inside `rustc`; there is no separate compiler binary
@@ -1168,9 +1168,9 @@ Solarix v0.4.0 is organized into six packages:
 | `solarix-dom` | WASM DOM, hydration, events, scopes, and ranges |
 | `solarix-ssr` | Native HTML, escaping, markers, and explicit state |
 | `solarix-macros` | `rsx!` procedural macro expanding into ordinary Rust |
-| `solarix-cli` | Host-only scaffold, supervisor, watcher, HTTP server, WebSocket, assets, reload, HMR, and `solarix build` |
+| `cargo-solarix` | Host-only scaffold, supervisor, watcher, HTTP server, WebSocket, assets, reload, HMR, and `solarix build` |
 
-`solarix-cli` contains these development responsibilities as modules inside
+`cargo-solarix` contains these development responsibilities as modules inside
 one host-only package; there are no separate watcher, overlay, server, or
 protocol crates. There is no separate markup compiler crate or binary.
 
@@ -1183,7 +1183,7 @@ dependencies must not be added to the runtime crates or transitively to the
 The official first-use workflow is:
 
 ```bash
-cargo install solarix-cli --version 0.4.0 --locked
+cargo install cargo-solarix --version 0.4.0 --locked
 solarix new my-app
 cd my-app
 cargo run
@@ -1250,7 +1250,7 @@ for production. `public/` holds static assets only and is copied verbatim
 into builds.
 
 The generated `Cargo.toml` has a default host binary named `solarix-dev` and
-uses the `solarix-cli` library. `src/main.rs` is the generated host runner;
+uses the `cargo-solarix` library. `src/main.rs` is the generated host runner;
 the consumer does not implement the supervisor manually.
 
 The generated host entrypoint calls the CLI library's stable runner entrypoint
@@ -1265,7 +1265,7 @@ fn main() -> Result<(), solarix_cli::DevError> {
 
 The generated manifest sets `default-run = "solarix-dev"`, keeps the client
 library target available for `wasm32-unknown-unknown`, and declares
-`solarix-cli` only for the host runner. The scaffold owns these details so a
+`cargo-solarix` only for the host runner. The scaffold owns these details so a
 consumer does not manually wire a second server binary.
 
 `app.rs` is the shared UI source and uses `solarix::rsx!`. `client.rs` and
@@ -1327,7 +1327,7 @@ to `MIGRATION_GUIDE_v0.4.0.md`.
 
 ## 6. Development process
 
-`solarix-cli` is the public supervisor and has these responsibilities:
+`cargo-solarix` is the public supervisor and has these responsibilities:
 
 1. Read and validate `solarix.toml`.
 2. Resolve the application package and source entrypoint.
@@ -1355,7 +1355,7 @@ For every source generation the logical pipeline is:
 ```text
 .rs / Cargo inputs
         ↓
-solarix-cli mirrors .rs units to src/generated/{client,ssr}
+cargo-solarix mirrors .rs units to src/generated/{client,ssr}
         ↓
 rustc expands rsx! macros for both targets
         ↓
@@ -1819,9 +1819,9 @@ and supervisor-driven shell replacement.
 
 ## 18. Dependencies and versions
 
-The development-only dependencies are confined to `solarix-cli`. Its current
+The development-only dependencies are confined to `cargo-solarix`. Its current
 dependencies are `serde`, `serde_json`, `toml`, `wasm-bindgen-cli-support`, and
-`solarix-cli`; `libc` is used on Unix for signal handlers. The server and
+`cargo-solarix`; `libc` is used on Unix for signal handlers. The server and
 watcher use the standard library (`TcpListener`, threads, and polling), not
 Tokio, Axum, or `notify`. Each dependency MUST be checked for license,
 maintenance, Rust 2024 compatibility, native/WASM impact, and size before
@@ -1835,7 +1835,7 @@ solarix-reactivity   0.4.0
 solarix-dom          0.4.0
 solarix-ssr          0.4.0
 solarix-macros       0.4.0
-solarix-cli          0.4.0
+cargo-solarix          0.4.0
 ```
 
 Every gate must pass before publication. Synchronized versions prevent
@@ -2074,7 +2074,7 @@ tests in the repository:
 8. A release test packages all six packages, rehearses publication with
    `cargo publish --dry-run` for every package whose workspace dependencies
    exist on crates.io (all six after the dependency versions are published),
-   and installs `solarix-cli` locally to scaffold a consumer application.
+   and installs `cargo-solarix` locally to scaffold a consumer application.
 9. Workspace manifests pass format, Clippy with `-D warnings`, and tests
    without redundant metadata warnings.
 10. The production build gate proves `solarix build` output structure, the

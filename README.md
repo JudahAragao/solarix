@@ -63,7 +63,7 @@ markup workflow to `rsx!` in `.rs` files.
 - `crates/solarix-ssr` — native SSR rendering, escaping, markers, state collection, router.
 - `crates/solarix-macros` — the `rsx!` procedural macro.
 - `crates/solarix` — facade crate that re-exports the runtime and `rsx!`.
-- `crates/solarix-cli` — host-only tooling: `solarix new`, `init`, `dev`, `build`.
+- `crates/cargo-solarix` — host-only tooling: `solarix new`, `init`, `dev`, `build`.
 
 ## Development workflow
 

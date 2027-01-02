@@ -24,7 +24,7 @@ if [[ -z "$driver" ]]; then
     exit 1
 fi
 
-cargo build --offline -p solarix-cli
+cargo build --offline -p cargo-solarix
 rustc --version
 cargo --version
 "$driver" --version

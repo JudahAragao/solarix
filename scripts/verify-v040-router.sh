@@ -29,7 +29,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-cargo build --offline -p solarix-cli
+cargo build --offline -p cargo-solarix
 SOLARIX_WORKSPACE_ROOT="$repo_root" "$repo_root/target/debug/solarix" new "$app_root"
 
 # Write an app using the native router: static, parameter, composed, scroll,

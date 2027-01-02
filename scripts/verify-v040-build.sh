@@ -28,7 +28,7 @@ if [[ -z "$driver" ]]; then
     exit 1
 fi
 
-cargo build --offline -p solarix-cli
+cargo build --offline -p cargo-solarix
 "$driver" --version
 SOLARIX_WORKSPACE_ROOT="$repo_root" "$repo_root/target/debug/solarix" new "$app_root"
 

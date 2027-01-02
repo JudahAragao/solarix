@@ -33,9 +33,9 @@ Solarix v0.4.0 is organized into six packages:
 | `solarix-dom` | WASM DOM, hydration, events, scopes, and ranges |
 | `solarix-ssr` | Native HTML, escaping, markers, and explicit state |
 | `solarix-macros` | `rsx!` procedural macro expanding into ordinary Rust |
-| `solarix-cli` | Host-only scaffold, supervisor, watcher, HTTP server, WebSocket, assets, reload, HMR, and `solarix build` |
+| `cargo-solarix` | Host-only scaffold, supervisor, watcher, HTTP server, WebSocket, assets, reload, HMR, and `solarix build` |
 
-`solarix-cli` contains these development responsibilities as modules inside
+`cargo-solarix` contains these development responsibilities as modules inside
 one host-only package; there are no separate watcher, overlay, server, or
 protocol crates. There is no separate markup compiler crate or binary.
 
@@ -48,7 +48,7 @@ dependencies must not be added to the runtime crates or transitively to the
 The official first-use workflow is:
 
 ```bash
-cargo install solarix-cli --version 0.4.0 --locked
+cargo install cargo-solarix --version 0.4.0 --locked
 solarix new my-app
 cd my-app
 cargo run
@@ -115,7 +115,7 @@ for production. `public/` holds static assets only and is copied verbatim
 into builds.
 
 The generated `Cargo.toml` has a default host binary named `solarix-dev` and
-uses the `solarix-cli` library. `src/main.rs` is the generated host runner;
+uses the `cargo-solarix` library. `src/main.rs` is the generated host runner;
 the consumer does not implement the supervisor manually.
 
 The generated host entrypoint calls the CLI library's stable runner entrypoint
@@ -130,7 +130,7 @@ fn main() -> Result<(), solarix_cli::DevError> {
 
 The generated manifest sets `default-run = "solarix-dev"`, keeps the client
 library target available for `wasm32-unknown-unknown`, and declares
-`solarix-cli` only for the host runner. The scaffold owns these details so a
+`cargo-solarix` only for the host runner. The scaffold owns these details so a
 consumer does not manually wire a second server binary.
 
 `app.rs` is the shared UI source and uses `solarix::rsx!`. `client.rs` and
@@ -192,7 +192,7 @@ to `MIGRATION_GUIDE_v0.4.0.md`.
 
 ## 6. Development process
 
-`solarix-cli` is the public supervisor and has these responsibilities:
+`cargo-solarix` is the public supervisor and has these responsibilities:
 
 1. Read and validate `solarix.toml`.
 2. Resolve the application package and source entrypoint.
@@ -220,7 +220,7 @@ For every source generation the logical pipeline is:
 ```text
 .rs / Cargo inputs
         ↓
-solarix-cli mirrors .rs units to src/generated/{client,ssr}
+cargo-solarix mirrors .rs units to src/generated/{client,ssr}
         ↓
 rustc expands rsx! macros for both targets
         ↓
@@ -684,9 +684,9 @@ and supervisor-driven shell replacement.
 
 ## 18. Dependencies and versions
 
-The development-only dependencies are confined to `solarix-cli`. Its current
+The development-only dependencies are confined to `cargo-solarix`. Its current
 dependencies are `serde`, `serde_json`, `toml`, `wasm-bindgen-cli-support`, and
-`solarix-cli`; `libc` is used on Unix for signal handlers. The server and
+`cargo-solarix`; `libc` is used on Unix for signal handlers. The server and
 watcher use the standard library (`TcpListener`, threads, and polling), not
 Tokio, Axum, or `notify`. Each dependency MUST be checked for license,
 maintenance, Rust 2024 compatibility, native/WASM impact, and size before
@@ -700,7 +700,7 @@ solarix-reactivity   0.4.0
 solarix-dom          0.4.0
 solarix-ssr          0.4.0
 solarix-macros       0.4.0
-solarix-cli          0.4.0
+cargo-solarix          0.4.0
 ```
 
 Every gate must pass before publication. Synchronized versions prevent
@@ -939,7 +939,7 @@ tests in the repository:
 8. A release test packages all six packages, rehearses publication with
    `cargo publish --dry-run` for every package whose workspace dependencies
    exist on crates.io (all six after the dependency versions are published),
-   and installs `solarix-cli` locally to scaffold a consumer application.
+   and installs `cargo-solarix` locally to scaffold a consumer application.
 9. Workspace manifests pass format, Clippy with `-D warnings`, and tests
    without redundant metadata warnings.
 10. The production build gate proves `solarix build` output structure, the

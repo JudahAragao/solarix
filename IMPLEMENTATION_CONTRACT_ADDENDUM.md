@@ -91,7 +91,7 @@ root-level hot replacement, and the production build.
 The following rules are fixed for v0.4.0:
 
 1. The workspace has six packages: `solarix-reactivity`, `solarix-ssr`,
-   `solarix-macros`, `solarix-dom`, `solarix`, and `solarix-cli`. There is no
+   `solarix-macros`, `solarix-dom`, `solarix`, and `cargo-solarix`. There is no
    separate markup compiler crate or binary.
 2. Markup is written inside `rsx! { ... }` in ordinary `.rs` files.
    `solarix-macros` generates client and SSR Rust inline via `#[cfg]` branches;
@@ -99,7 +99,7 @@ The following rules are fixed for v0.4.0:
 3. `solarix new` creates a one-package consumer scaffold and `cargo run` is the
    only canonical development command after scaffolding. `solarix.toml
    [app] source` points to a `.rs` entrypoint.
-4. `solarix-cli` mirrors `.rs` sources into `src/generated/{client,ssr}/`,
+4. `cargo-solarix` mirrors `.rs` sources into `src/generated/{client,ssr}/`,
    discovers native `mod name;` declarations transitively in depth-first
    source order, and reports `E-MOD-SOURCE` when a declared module has no `.rs`
    or `mod.rs` source. The watcher observes `.rs` and `.css` files.
@@ -197,7 +197,7 @@ versioned by `solarix:v1`.
   duplicate marker strings inside disjoint component/range scopes are resolved
   without ambiguity while duplicates inside one template scope remain errors.
 - Native module trees and CSS assets use ordinary Rust files and includes;
-  `solarix-cli` mirrors `.rs` sources and serves assets without a separate
+  `cargo-solarix` mirrors `.rs` sources and serves assets without a separate
   markup transpiler.
 
 ### 4.3 Out of scope
