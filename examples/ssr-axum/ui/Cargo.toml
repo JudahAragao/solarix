@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+solarix = { path = "../../../crates/solarix" }
 solarix-reactivity = { path = "../../../crates/solarix-reactivity" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -13,5 +14,3 @@ solarix-dom = { path = "../../../crates/solarix-dom" }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 solarix-ssr = { path = "../../../crates/solarix-ssr" }
 
-[build-dependencies]
-solarix-compiler = { path = "../../../crates/solarix-compiler" }

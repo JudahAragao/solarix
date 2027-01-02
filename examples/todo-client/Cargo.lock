@@ -226,15 +226,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
-name = "solarix-compiler"
-version = "0.2.0"
+name = "solarix"
+version = "0.3.0"
+dependencies = [
+ "solarix-dom",
+ "solarix-macros",
+ "solarix-reactivity",
+ "solarix-ssr",
+]
 
 [[package]]
 name = "solarix-dom"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "js-sys",
  "solarix-reactivity",
+ "solarix-ssr",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -244,7 +251,7 @@ name = "solarix-example-todo-client"
 version = "0.1.0"
 dependencies = [
  "js-sys",
- "solarix-compiler",
+ "solarix",
  "solarix-dom",
  "solarix-reactivity",
  "wasm-bindgen",
@@ -254,10 +261,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "solarix-macros"
+version = "0.3.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+]
+
+[[package]]
 name = "solarix-reactivity"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "wasm-bindgen",
+]
+
+[[package]]
+name = "solarix-ssr"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

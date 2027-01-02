@@ -79,4 +79,33 @@ Client components return WASM-only `DomNode`; SSR components return the native S
 
 Moved prop reused; prop expression evaluated twice; children supplied without field; children consumed twice; invalid borrowed temporary; wrong target node type; unknown/missing fields.
 
-Spread props, implicit defaults, automatic cloning, repeatable children factories, rerendering, and multiple roots are deferred.
+## 8. v0.3.0 additions
+
+- **`rsx!` authoring**: markup is written as `rsx! { ... }` inside `.rs` files.
+- **`SpreadProps`**: opt-in trait in `solarix::props`:
+  `fn spread_into<F>(&self, f: F) where F: FnMut(&str, &dyn std::any::Any)`.
+  `{...props}` on a native element lowers to
+  `::solarix::spread_props(&props, |name, value| ...)`. The generated callback
+  accepts `bool`, `i32`, `String`, and `&'static str` values; other value types
+  are a compile error. The macro does not expand unknown fields; a missing
+  implementation is a `rustc` trait-bound error naming `SpreadProps`. Component
+  prop spreading is rejected with `E-SPREAD-COMPONENT`.
+- **Owner-scoped context**: `createContext<T>(default) -> Context<T>`,
+  `useContext<T>(&Context<T>) -> T`, and `Context::provide(value, f)`.
+  `<ctx.Provider value={value}>children</ctx.Provider>` is the provider
+  component form; only the `value` prop is accepted. On the client the value is
+  stored in the provider's `OwnerScope` (child scope) and is visible to
+  descendants through the scope parent chain; disposal drops it. On SSR the
+  value is held by an RAII provider guard for the duration of the children
+  render. `useContext` reads the active owner scope chain first on the client,
+  then the provider stack, then the context default. Errors:
+  `E-PROVIDER-VALUE` for a missing/empty value and `E-PROVIDER-ATTR` for extra
+  props.
+- **`ContextProviderProps<T>`**: target-aware props shape with `value` and
+  `children: Children`, for custom provider components.
+- **`createStore<T>(value)`**: thin alias over `create_signal` returning
+  `(ReadSignal<T>, WriteSignal<T>)`; no hidden global state.
+
+Implicit defaults, automatic cloning, repeatable children factories,
+rerendering, fragments, multiple roots, and automatic component prop spreading
+remain deferred.

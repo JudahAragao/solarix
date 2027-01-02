@@ -1395,3 +1395,38 @@ fn resolve_path_reports_missing_node() {
 
 // Children::take_fragment is private; consumption is tested via component
 // integration in compiler E2E tests and examples.
+
+struct ContextDropFlag(std::rc::Rc<std::cell::Cell<bool>>);
+
+impl Drop for ContextDropFlag {
+    fn drop(&mut self) {
+        self.0.set(true);
+    }
+}
+
+#[wasm_bindgen_test]
+fn context_value_is_visible_to_descendants_and_dropped_with_scope() {
+    use std::any::Any;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let dropped = Rc::new(Cell::new(false));
+    let parent = OwnerScope::new();
+    parent
+        .set_context(41, Rc::new(7_i32) as Rc<dyn Any>)
+        .expect("parent scope is active");
+    parent
+        .set_context(42, Rc::new(ContextDropFlag(dropped.clone())) as Rc<dyn Any>)
+        .expect("parent scope is active");
+    assert_eq!(parent.context_value::<i32>(41), Some(7));
+    let child = parent.child().expect("child scope");
+    assert_eq!(child.context_value::<i32>(41), Some(7));
+    assert!(parent.context_value::<i32>(99).is_none());
+    child.dispose().expect("child disposal");
+    assert!(!dropped.get(), "value belongs to the parent scope");
+    parent.dispose().expect("parent disposal");
+    assert!(
+        dropped.get(),
+        "value drops when its owner scope is disposed"
+    );
+}

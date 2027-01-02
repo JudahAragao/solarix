@@ -573,16 +573,45 @@ fn walk_nodes(root: &Node, visit: &mut impl FnMut(&Node) -> bool) -> bool {
     false
 }
 
+fn node_within_scope(candidate: &Node, scope: &[Node]) -> bool {
+    if scope.is_empty() {
+        return true;
+    }
+    let mut current = Some(candidate.clone());
+    while let Some(node) = current {
+        if scope.iter().any(|root| node.is_same_node(Some(root))) {
+            return true;
+        }
+        current = node.parent_node();
+    }
+    false
+}
+
 /// Resolves a versioned hydration comment in one preorder walk.
 pub fn find_marker(root: &DomNode, marker: &str) -> Result<DomNode, JsValue> {
     let mounted = Rc::clone(&root.mounted);
     // Index-first lookup: during hydration the preflight walk already
     // registered every marker, so this is O(1) and never traverses the tree.
     if let Some(found) = HYDRATION_MARKER_INDEX.with(|index| {
-        index
-            .borrow()
-            .as_ref()
-            .and_then(|index| index.get(marker).cloned())
+        index.borrow().as_ref().and_then(|index| {
+            let candidates = index.get(marker)?;
+            let scope = if hydration_target_active() {
+                HYDRATION_TARGETS.with(|targets| {
+                    targets
+                        .borrow()
+                        .last()
+                        .map(|target| target.nodes.clone())
+                        .unwrap_or_default()
+                })
+            } else {
+                vec![root.node.clone()]
+            };
+            candidates
+                .iter()
+                .find(|candidate| node_within_scope(candidate, &scope))
+                .cloned()
+                .or_else(|| candidates.last().cloned())
+        })
     }) {
         return Ok(DomNode::from_node_with_mounted(found, Rc::clone(&mounted)));
     }
@@ -896,7 +925,8 @@ thread_local! {
     static HYDRATION_CONSUMED: Cell<bool> = const { Cell::new(false) };
     static HYDRATION_TARGETS: RefCell<Vec<HydrationTarget>> = const { RefCell::new(Vec::new()) };
     static HYDRATION_FAILURE: RefCell<Option<JsValue>> = const { RefCell::new(None) };
-    static HYDRATION_MARKER_INDEX: RefCell<Option<std::collections::HashMap<String, Node>>> = const { RefCell::new(None) };
+    static HYDRATION_MARKER_INDEX: RefCell<Option<std::collections::HashMap<String, Vec<Node>>>> =
+        const { RefCell::new(None) };
     /// Number of full-tree marker walks performed. Incremented every time
     /// `find_marker` falls back to traversing the DOM tree instead of
     /// consulting the preflight-built index. Compiled unconditionally so
@@ -1041,15 +1071,9 @@ pub(crate) fn clone_template_for_hydration(html: &str) -> Result<DomNode, JsValu
         let target = targets
             .last_mut()
             .ok_or_else(|| dom_error("missing hydration target"))?;
-        let end = target.cursor + expected_nodes.len();
-        if end > target.nodes.len() {
-            return Err(dom_error(
-                "hydration output has more roots than the server range",
-            ));
-        }
-        let actual = target.nodes[target.cursor..end].to_vec();
+        let actual = target.nodes[target.cursor..].to_vec();
         compare_hydration_children(&expected_nodes, &actual)?;
-        target.cursor = end;
+        target.cursor = target.nodes.len();
         target.current = actual;
         Ok(expected.adopted())
     })
@@ -1362,7 +1386,10 @@ fn compare_hydration_node(expected: &Node, actual: &Node) -> Result<(), JsValue>
         if let Some(value) = expected_value {
             HYDRATION_MARKER_INDEX.with(|index| {
                 if let Some(index) = index.borrow_mut().as_mut() {
-                    index.insert(value.to_owned(), actual.clone());
+                    index
+                        .entry(value.to_owned())
+                        .or_default()
+                        .push(actual.clone());
                 }
             });
         }
@@ -1719,6 +1746,11 @@ impl Children {
         Self {
             payload: Some(ChildrenPayload::Deferred(Box::new(render))),
         }
+    }
+
+    /// Consumes the one-shot child payload and returns the rendered fragment.
+    pub fn into_fragment(self) -> DomNode {
+        self.take_fragment()
     }
 
     fn take_fragment(mut self) -> DomNode {
@@ -2459,6 +2491,8 @@ impl std::error::Error for ScopeDisposeError {}
 
 struct ScopeInner {
     disposed: bool,
+    parent: Option<Weak<RefCell<ScopeInner>>>,
+    contexts: Vec<(usize, Rc<dyn Any>)>,
     children: Vec<OwnerScope>,
     effects: Vec<EffectHandle>,
     hydration_effects: Vec<EffectHandle>,
@@ -2477,6 +2511,7 @@ impl Drop for ScopeInner {
         }
         self.disposed = true;
         let children = std::mem::take(&mut self.children);
+        let contexts = std::mem::take(&mut self.contexts);
         let listeners = std::mem::take(&mut self.listeners);
         let effects = std::mem::take(&mut self.effects);
         let hydration_effects = std::mem::take(&mut self.hydration_effects);
@@ -2486,6 +2521,7 @@ impl Drop for ScopeInner {
         for child in children {
             let _ = catch_unwind(AssertUnwindSafe(|| child.dispose()));
         }
+        drop(contexts);
         for listener in listeners {
             let _ = catch_unwind(AssertUnwindSafe(|| listener.dispose()));
         }
@@ -2542,6 +2578,8 @@ impl OwnerScope {
     pub fn new() -> Self {
         Self(Rc::new(RefCell::new(ScopeInner {
             disposed: false,
+            parent: None,
+            contexts: Vec::new(),
             children: Vec::new(),
             effects: Vec::new(),
             hydration_effects: Vec::new(),
@@ -2589,6 +2627,7 @@ impl OwnerScope {
             return Err(ScopeDisposed);
         }
         let child = OwnerScope::new();
+        child.0.borrow_mut().parent = Some(Rc::downgrade(&self.0));
         inner.children.push(child.clone());
         Ok(child)
     }
@@ -2667,6 +2706,40 @@ impl OwnerScope {
         Ok(())
     }
 
+    /// Stores a context value in this scope. The value is dropped when the
+    /// scope is disposed and is visible to descendant scopes through
+    /// [`OwnerScope::context_value`].
+    pub fn set_context(&self, id: usize, value: Rc<dyn Any>) -> Result<(), ScopeDisposed> {
+        let mut inner = self.0.borrow_mut();
+        if inner.disposed {
+            return Err(ScopeDisposed);
+        }
+        inner.contexts.push((id, value));
+        Ok(())
+    }
+
+    /// Looks up a context value in this scope and then in its ancestors.
+    pub fn context_value<T: Clone + 'static>(&self, id: usize) -> Option<T> {
+        let mut current = Some(self.0.clone());
+        while let Some(scope) = current {
+            let (found, parent) = {
+                let inner = scope.borrow();
+                let found = inner
+                    .contexts
+                    .iter()
+                    .rev()
+                    .find(|(context_id, _)| *context_id == id)
+                    .and_then(|(_, value)| value.downcast_ref::<T>().cloned());
+                (found, inner.parent.clone())
+            };
+            if found.is_some() {
+                return found;
+            }
+            current = parent.and_then(|weak| weak.upgrade());
+        }
+        None
+    }
+
     /// Installs this scope as the current owner for the lifetime of the
     /// returned guard.
     ///
@@ -2718,7 +2791,15 @@ impl OwnerScope {
     /// returns the first failure, if any. Later calls do nothing and return
     /// `Ok(())`.
     pub fn dispose(&self) -> Result<(), ScopeDisposeError> {
-        let (children, listeners, effects, hydration_effects, deferred_listeners, cleanups) = {
+        let (
+            children,
+            contexts,
+            listeners,
+            effects,
+            hydration_effects,
+            deferred_listeners,
+            cleanups,
+        ) = {
             let mut inner = self.0.borrow_mut();
             if inner.disposed {
                 return Ok(());
@@ -2726,6 +2807,7 @@ impl OwnerScope {
             inner.disposed = true;
             (
                 std::mem::take(&mut inner.children),
+                std::mem::take(&mut inner.contexts),
                 std::mem::take(&mut inner.listeners),
                 std::mem::take(&mut inner.effects),
                 std::mem::take(&mut inner.hydration_effects),
@@ -2766,6 +2848,7 @@ impl OwnerScope {
                 }
             }
         }
+        drop(contexts);
         for effect in effects {
             if let Err(payload) = catch_unwind(AssertUnwindSafe(|| effect.dispose())) {
                 record(
@@ -2822,6 +2905,20 @@ fn record_cleanup_error(
     {
         *first_error = Some(error);
     }
+}
+
+/// Builds the explicit client error for an unsupported spread prop value type.
+pub fn spread_type_error(attribute: &str) -> JsValue {
+    dom_error(format!(
+        "unsupported spread prop value type for `{attribute}`: expected bool, i32, String, or &'static str"
+    ))
+}
+
+/// Installs a context value in `scope` for generated provider code.
+pub fn install_context(scope: &OwnerScope, id: usize, value: Rc<dyn Any>) -> Result<(), JsValue> {
+    scope
+        .set_context(id, value)
+        .map_err(|_| dom_error("context provider scope is disposed"))
 }
 
 /// RAII guard that restores the previously installed owner scope on drop.

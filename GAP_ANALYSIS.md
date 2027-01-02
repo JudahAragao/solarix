@@ -1,3 +1,5 @@
+> Historical planning document. The v0.3.0 contract replaces `.rsx` files and `solarix-c` with the `rsx!` macro in `.rs` files. See `MIGRATION_GUIDE_v0.3.0.md` and `AGENTS.md` for the current rules.
+
 # Solarix v0.2.0 Gap Analysis
 
 **Date:** 2026-12-31
@@ -84,7 +86,7 @@ fn wasm_scheduler_reports_cycle_via_global_hook() { ... }
 - `mod name;` without `.rsx` source (`E-MOD-SOURCE`)
 
 #### 4. Router Browser Tests Only in E2E Scripts
-**Location:** `scripts/verify-v020-browser-e2e.sh`, `scripts/verify-v020-router.sh`
+**Location:** `scripts/verify-v030-browser-e2e.sh`, `scripts/verify-v030-router.sh`
 **Status:** Browser-level tests only in shell scripts (require ChromeDriver)
 **Spec Reference:** `ROUTER_SPEC.md` §10 — 16 required browser tests
 **Risk:** Medium — router logic unit-tested in SSR crate only
@@ -96,7 +98,7 @@ fn wasm_scheduler_reports_cycle_via_global_hook() { ... }
 - Scroll restoration state machine
 
 #### 5. Production Build Source Map Verification
-**Location:** `scripts/verify-v020-production.sh`
+**Location:** `scripts/verify-v030-production.sh`
 **Status:** Checks WASM for dev tokens, but doesn't verify source map quality
 **Spec Reference:** `COMPILER_SPEC.md` §9 — "Rust diagnostics are remapped through this map"
 **Risk:** Low — source maps generated and used in dev workflow
@@ -179,18 +181,18 @@ fn wasm_scheduler_reports_cycle_via_global_hook() { ... }
 - Hydration failure without active listeners: ✅ (hydration implementation)
 
 ### v0.2.0 Gates (§13) — **ALL PASSED** (verified by scripts)
-- `solarix new` / `init` / `cargo run`: ✅ (`verify-v020-e2e.sh`)
+- `solarix new` / `init` / `cargo run`: ✅ (`verify-v030-e2e.sh`)
 - One-source client/SSR generation: ✅ (dev server)
 - Watcher debounce, stale suppression: ✅ (dev server tests)
 - SSR child health checks: ✅ (dev server tests)
 - `solarix-dev/v1` WebSocket: ✅ (dev server tests)
 - Generated-Rust-to-`.rsx` mapping: ✅ (cargo diagnostics remapping)
-- Browser overlay, reload, HMR, fallback: ✅ (`verify-v020-browser-e2e.sh`)
+- Browser overlay, reload, HMR, fallback: ✅ (`verify-v030-browser-e2e.sh`)
 - Old effects/listeners/ranges disposed: ✅ (browser E2E)
-- Production excludes dev code: ✅ (`verify-v020-production.sh`)
+- Production excludes dev code: ✅ (`verify-v030-production.sh`)
 - All E2E scripts pass: ✅ (CI gates)
-- Router matching, params, query, Link, pushState, popstate, scroll, guards, disposal, SSR, hydration, SPA fallback: ✅ (`verify-v020-router.sh`)
-- Build output, static export, browser hydration: ✅ (`verify-v020-build.sh`)
+- Router matching, params, query, Link, pushState, popstate, scroll, guards, disposal, SSR, hydration, SPA fallback: ✅ (`verify-v030-router.sh`)
+- Build output, static export, browser hydration: ✅ (`verify-v030-build.sh`)
 
 ---
 
@@ -208,7 +210,7 @@ fn wasm_scheduler_reports_cycle_via_global_hook() { ... }
 
 ### Priority 3: Documentation/Verification (Low Effort)
 
-5. Add source map existence check to `verify-v020-production.sh`
+5. Add source map existence check to `verify-v030-production.sh`
 6. Document `HydrationDiagnostic` usage in SSR_HYDRATION_SPEC.md
 
 ---

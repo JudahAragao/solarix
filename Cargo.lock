@@ -406,32 +406,28 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "solarix"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "solarix-dom",
+ "solarix-macros",
  "solarix-reactivity",
  "solarix-ssr",
 ]
 
 [[package]]
 name = "solarix-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libc",
  "serde",
  "serde_json",
- "solarix-compiler",
  "toml",
  "wasm-bindgen-cli-support",
 ]
 
 [[package]]
-name = "solarix-compiler"
-version = "0.2.0"
-
-[[package]]
 name = "solarix-dom"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "js-sys",
  "solarix-reactivity",
@@ -443,8 +439,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "solarix-macros"
+version = "0.3.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "solarix-ssr",
+]
+
+[[package]]
 name = "solarix-reactivity"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
@@ -454,7 +459,7 @@ dependencies = [
 
 [[package]]
 name = "solarix-ssr"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",

@@ -5,11 +5,9 @@ edition = "2024"
 publish = false
 
 [dependencies]
+solarix = { path = "../../crates/solarix" }
 solarix-dom = { path = "../../crates/solarix-dom" }
 solarix-reactivity = { path = "../../crates/solarix-reactivity" }
-
-[build-dependencies]
-solarix-compiler = { path = "../../crates/solarix-compiler" }
 
 [dev-dependencies]
 wasm-bindgen-test = "0.3"

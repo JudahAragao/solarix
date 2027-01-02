@@ -1,6 +1,6 @@
 # Implementation Contract Addendum
 
-**Version:** 0.2.0 development contract · **Status:** Normative extension of the frozen v0.1.0 runtime contract
+**Version:** 0.3.0 development contract · **Status:** Normative extension of the frozen v0.1.0 runtime contract
 
 ## 1. Conflicts resolved
 
@@ -55,7 +55,7 @@ activation.
 
 ## 2. Fixed v0.1.0 invariants
 
-1. `.rsx` -> `.rs`; `rustc` remains the Rust compiler.
+1. `rsx! { ... }` expands into ordinary Rust via `solarix-macros`; `rustc` remains the Rust compiler. Source files are ordinary `.rs` files.
 2. Two targets: client DOM and native SSR.
 3. No Virtual DOM or tree diff.
 4. Components execute once per instance.
@@ -81,35 +81,43 @@ activation.
 
 Any MUST-level change requires updating the relevant spec, plan, questionnaire, examples, and tests in one change set.
 
-## 4. v0.2.0 development workflow
+## 4. v0.3.0 development workflow
 
-The v0.2.0 branch adds a development workflow without changing the v0.1.0
-rendering architecture. `DEV_SERVER_SPEC.md` is normative for the host
-development process, watcher, browser diagnostics, reload, root-level hot
-replacement, and the production build.
+The v0.3.0 branch implements the `rsx!` procedural macro workflow without
+changing the v0.1.0 rendering architecture. `DEV_SERVER_SPEC.md` is normative
+for the host development process, watcher, browser diagnostics, reload,
+root-level hot replacement, and the production build.
 
-The following rules are fixed for v0.2.0:
+The following rules are fixed for v0.3.0:
 
-1. Only one new package is added: `solarix-cli`. Watcher, server, overlay,
-   protocol, reload, and HMR remain modules in that host-only package.
-2. `solarix new` creates a one-package consumer scaffold and `cargo run` is
-   the only canonical development command after scaffolding.
-3. The same `.rsx` source is compiled for native SSR and the WASM client by
-   the same compiler generation.
-4. A failed build never replaces the last known-good generation with partial
+1. The workspace has six packages: `solarix-reactivity`, `solarix-ssr`,
+   `solarix-macros`, `solarix-dom`, `solarix`, and `solarix-cli`. There is no
+   separate markup compiler crate or binary.
+2. Markup is written inside `rsx! { ... }` in ordinary `.rs` files.
+   `solarix-macros` generates client and SSR Rust inline via `#[cfg]` branches;
+   `rustc` remains the Rust compiler.
+3. `solarix new` creates a one-package consumer scaffold and `cargo run` is the
+   only canonical development command after scaffolding. `solarix.toml
+   [app] source` points to a `.rs` entrypoint.
+4. `solarix-cli` mirrors `.rs` sources into `src/generated/{client,ssr}/`,
+   discovers native `mod name;` declarations transitively in depth-first
+   source order, and reports `E-MOD-SOURCE` when a declared module has no `.rs`
+   or `mod.rs` source. The watcher observes `.rs` and `.css` files.
+5. A failed build never replaces the last known-good generation with partial
    assets. Generations are hashed and published atomically.
-5. Diagnostics are structured, source-located where possible through a
-   generated-Rust-to-`.rsx` map, and visible in both terminal and overlay.
-6. The public supervisor owns the public port and swaps a health-checked SSR
+6. Diagnostics are structured, source-located where possible through identity
+   source maps from mirrored lines to authored `.rs` spans, and visible in both
+   terminal and overlay.
+7. The public supervisor owns the public port and swaps a health-checked SSR
    child on an internal loopback port.
-7. Reload and hot replacement dispose the old root scope before activating the
+8. Reload and hot replacement dispose the old root scope before activating the
    new generation. No stale listener, effect, range, callback, or WASM
    instance may remain active.
-8. v0.2.0 hot replacement is root-scoped and does not preserve component
-   identity, list identity, signals, memos, props, `Children`, or arbitrary
-   state. There is no automatic HMR state serialization.
-9. Development uses the versioned `solarix-dev/v1` JSON WebSocket protocol.
-10. Development endpoints and diagnostics are excluded from production builds
+9. Hot replacement is root-scoped and does not preserve component identity,
+   list identity, signals, memos, props, `Children`, or arbitrary state. There
+   is no automatic HMR state serialization.
+10. Development uses the versioned `solarix-dev/v1` JSON WebSocket protocol.
+    Development endpoints and diagnostics are excluded from production builds
     and bind to loopback by default, with an explicit token for the WebSocket.
 11. The browser bootstrap exposes `mount`, `hydrate`, and `dispose`; hydration
     remains strict and never activates a partial root.
@@ -122,19 +130,18 @@ The following rules are fixed for v0.2.0:
     `static`, which prerenders and ships no binary). Development tokens left
     in the shell fail the build with an explicit diagnostic, and the build
     output must contain no development material.
-13. Client-side routing is authorized for v0.2.0 as specified in
-    `ROUTER_SPEC.md`: native `<Router>`, `<Route path="/">`, `<Link href="/">`,
-    `use_params()`, `use_query()`, and `navigate()` in `.rsx`. SSR renders the
-    route matching the request path; the client hydrates and takes over. Page
-    swaps reuse dynamic ranges with stable anchors; no page state survives a
-    route change. The development server falls back unknown paths to the
-    `index.html` shell for client-side routing.
-
-The coordinated package release is `0.2.0` for all six packages. The complete
-v0.2.0 release gates must pass before publication. The browser
-may retain an internal compiled WASM module; only active instances, closures,
-listeners, effects, and root references are required to become inactive and
-unreachable from the application.
+13. Client-side routing is available as specified in `ROUTER_SPEC.md`: native
+    `<Router>`, `<Route path="/">`, `<Link href="/">`, `use_params()`,
+    `use_query()`, and `navigate()` in `rsx!`. SSR renders the route matching
+    the request path; the client hydrates and takes over. Page swaps reuse
+    dynamic ranges with stable anchors; no page state survives a route change.
+    The development server falls back unknown paths to the `index.html` shell
+    for client-side routing.
+14. The coordinated package release is `0.3.0` for all six packages. The
+    complete v0.3.0 release gates must pass before publication. The browser
+    may retain an internal compiled WASM module; only active instances,
+    closures, listeners, effects, and root references are required to become
+    inactive and unreachable from the application.
 
 ### 4.1 Operational decisions
 
@@ -170,105 +177,34 @@ Hydration sets `data-solarix-hydrated="solarix:v1"` only after activation;
 rehydrating a marked root is an error. The marker and slot-manifest schema are
 versioned by `solarix:v1`.
 
-## 5. Multi-file `.rsx` + CSS import (adendo v0.2.0)
+### 4.2 Context, spread, and markers
 
-The following capabilities are added to v0.2.0 without changing the runtime
-contract version:
+- `createContext`/`useContext` are owner/provider-scoped (no global registry,
+  no `Send`/`Sync`), with default fallback when no provider is active. The
+  client stores provider values in the provider's `OwnerScope` and drops them
+  on disposal; SSR uses an RAII provider guard. `<ctx.Provider value={...}>`
+  is the provider component form and lowers through the real
+  `ContextProviderProps<T>` type on both targets.
+- `SpreadProps` is an opt-in trait in `solarix::props`. `{...props}` on a
+  native element emits a call to `::solarix::spread_props`; component prop
+  spreading is rejected with `E-SPREAD-COMPONENT`. Supported value types are
+  `bool`, `i32`, `String`, and `&'static str`; unsupported runtime value types
+  fail explicitly instead of producing empty attributes.
+- Slot IDs are deterministic depth-first `solarix:v1:*` IDs assigned per
+  `rsx!` invocation (component template), with identical marker sequences for
+  client and SSR codegen. Nested component templates have their own template
+  ID spaces, and hydration resolves markers within the active hydration target;
+  duplicate marker strings inside disjoint component/range scopes are resolved
+  without ambiguity while duplicates inside one template scope remain errors.
+- Native module trees and CSS assets use ordinary Rust files and includes;
+  `solarix-cli` mirrors `.rs` sources and serves assets without a separate
+  markup transpiler.
 
-### 5.1 Multi-file `.rsx` import
+### 4.3 Out of scope
 
-- **Syntax**: `mod name; use name::Component;` in `.rsx` — no new syntax,
-  uses native Rust modules.
-- **Discovery**: starting from `[app] source` (e.g., `src/app.rsx`), the CLI
-  resolves `mod name;` transitively to `<dir>/name.rsx` or `<dir>/name/mod.rsx`.
-- **Output**: per-target mirror under `src/generated/{client,ssr}/` with entry
-  at `mod.rs`; `include!("generated/client/mod.rs")` and
-  `include!("../generated/ssr/mod.rs")` in scaffold templates.
-- **Diagnostic `E-MOD-SOURCE`**: if `mod name;` is declared but neither
-  `name.rsx` nor `name/mod.rsx` exists, actionable error with file/line/column.
-- **Directory form**: `mod nav;` + `src/nav/mod.rsx` is supported.
-- **Plain Rust file not copied**: `mod util;` without `util.rsx` (even if
-  `src/util.rs` exists) → diagnostic `E-MOD-SOURCE`; workaround: convert to
-  `.rsx` or declare from `src/client.rs`.
-- **Determinism**: same source → same bytes; discovery order (depth-first,
-  source order) preserved.
+Fragments, keyed reconciliation, Suspense/streaming SSR, granular hydration,
+event delegation, native desktop/mobile, `Send`/`Sync`, and automatic
+field-expanding prop spreading remain out of scope.
 
-### 5.2 CSS import via `css!`
-
-- **Syntax**: `css!("relative/path.css");` as a top-level item in `.rsx`,
-  path relative to the `.rsx` file's directory.
-- **Compile-time read**: content embedded in generated Rust.
-- **Deduplication key**: CSS path relative to project root with `/`
-  (e.g., `src/menu.css`).
-- **HTML escaping in `<style>` context**: every `</` becomes `<\/` only at
-  document assembly time.
-- **Client injection**: `inject_styles(SOLARIX_STYLES)` in `mount()` and
-  `hydrate()` — adopt/update/create by key, prune stale keys.
-- **SSR/dev/production injection**: before `</head>` in document assemblers,
-  `__SOLARIX_SSR_CONTENT__` token remains style-free (outside root).
-- **HMR**: `.css` change → new generation → root HMR → `inject_styles`
-  updates only changed content, no reload.
-- **Watcher**: observes `.css` in addition to `.rsx`; changes trigger rebuild.
-- **`solarix-c` single-file**: accepts `css!`, embeds `pub static __SOLARIX_CSS`
-  (no injection pipeline).
-- **Diagnostics `E-CSS-*`**: `E-CSS-SYNTAX`, `E-CSS-POSITION`, `E-CSS-FILE`,
-  `E-CSS-PATH`, `E-CSS-BASE` with file/line/column/span.
-
-### 5.3 Generated layout
-
-```
-src/generated/
-├── client/
-│   ├── mod.rs          # entry (app.rsx)
-│   ├── menu.rs         # mod menu;
-│   └── menu/
-│       └── item.rs     # mod item;
-├── ssr/
-│   ├── mod.rs
-│   ├── menu.rs
-│   └── menu/
-│       └── item.rs
-└── styles.rs           # pub static SOLARIX_STYLES: &[(&str, &str)]
-```
-
-### 5.4 Contract documents updated
-
-| Document | Change |
-|---|---|
-| `AGENTS.md` | §11.1 authorizes the two capabilities; §5 (compiler rules: `css!`, module decls) |
-| `DEV_SERVER_SPEC.md` | `app.source` becomes tree root; watcher observes `.css`; head style injection; test gates |
-| `COMPILER_SPEC.md` | `css!`, module decl reporting, styles in artifact |
-| `DOM_RUNTIME_SPEC.md` | `inject_styles` (client): adopt/update/create by key, prune stale keys |
-| `IMPLEMENTATION_PLAN.md` / `IMPLEMENTATION_QUESTIONNAIRE.md` | addendum registration (addendum prevails) |
-| `MIGRATION_GUIDE_v0.2.0.md` | two `include!` swaps + `E-SCAFFOLD-STALE` detection |
-| `RELEASE_NOTES_v0.2.0.md` | addendum note |
-| `SOLARIX_ALL_SPECS.md` | regenerated via `scripts/generate-all-specs.sh` |
-
-### 5.5 Scaffolded app migration
-
-v0.2.0 **was not published** (crates.io only has 0.1.0) — no compatibility shim.
-Scaffold `include!` paths change:
-- `include!("generated/app_client.rs")` → `include!("generated/client/mod.rs")`
-- `include!("../generated/app_ssr.rs")` → `include!("../generated/ssr/mod.rs")`
-
-`solarix dev` detects stale includes and fails with diagnostic pointing to
-`MIGRATION_GUIDE_v0.2.0.md` (code `E-SCAFFOLD-STALE`).
-
-### 5.6 Additional test gates
-
-- Compiler: compile-pass/fail fixtures — valid `css!`, missing file, invalid
-  literal, nested `css!`, `mod` reported, style order/dedup in artifact,
-  `solarix-c` output with `__SOLARIX_CSS`.
-- CLI: transitive discovery (entry → menu → item), `name/mod.rsx` form,
-  mirrored layout on both targets, `E-MOD-SOURCE` for `mod` without `.rsx`,
-  aggregated `styles.rs`, out-of-project path rejected with span,
-  stale-include detection post-migration, watcher fires on `.css`,
-  dev/build shell contains `<style>` with key and escaping.
-- SSR: `</style` escaping, deterministic order, body intact
-  (styles never appear inside root).
-- DOM (wasm): `inject_styles` — create, dedup, adopt equal, update different
-  (HMR), prune stale key.
-- E2E: scaffold with `menu.rsx` + `css!` runs via `cargo run`, SSR renders
-  with style in head, client hydrates cleanly; editing `menu.css` triggers
-  new generation; `solarix build` produces `target/solarix/build/index.html`
-  with style tag.
+The complete v0.3.0 release gates must pass before publication. See
+`MIGRATION_GUIDE_v0.3.0.md` for migration guidance.

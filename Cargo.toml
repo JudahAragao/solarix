@@ -4,9 +4,9 @@ members = [
     "crates/solarix",
     "crates/solarix-reactivity",
     "crates/solarix-dom",
-    "crates/solarix-compiler",
     "crates/solarix-ssr",
     "crates/solarix-cli",
+    "crates/solarix-macros",
 ]
 default-members = ["crates/solarix"]
 
