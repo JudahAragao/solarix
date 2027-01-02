@@ -74,7 +74,7 @@ pub mod prelude {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod context_provider_tests {
-    use super::{Context, createContext, rsx, useContext};
+    use super::{Context, SpreadProps, createContext, rsx, useContext};
 
     thread_local! {
         static THEME: Context<&'static str> = createContext("dark");
@@ -106,5 +106,23 @@ mod context_provider_tests {
         assert!(html.contains("light"), "{html}");
         assert!(!html.contains("dark"), "{html}");
         assert_eq!(read_theme(), "dark");
+    }
+
+    struct BadProps;
+
+    impl SpreadProps for BadProps {
+        fn spread_into<F>(&self, mut f: F)
+        where
+            F: FnMut(&str, &dyn std::any::Any),
+        {
+            f("title", &7u64);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "unsupported spread prop value type for `title`")]
+    fn spread_unsupported_value_type_fails_explicitly() {
+        let props = BadProps;
+        let _html: String = rsx! { <div {...props}></div> };
     }
 }

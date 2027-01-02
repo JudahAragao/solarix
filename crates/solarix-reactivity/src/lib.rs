@@ -1502,6 +1502,15 @@ pub struct Context<T> {
     default: T,
 }
 
+impl<T: Clone> Clone for Context<T> {
+    fn clone(&self) -> Self {
+        Self {
+            id: self.id,
+            default: self.default.clone(),
+        }
+    }
+}
+
 thread_local! {
     static NEXT_CONTEXT_ID: Cell<usize> = const { Cell::new(1) };
     static CONTEXT_STACK: RefCell<Vec<(usize, Rc<dyn std::any::Any>)>> = const { RefCell::new(Vec::new()) };

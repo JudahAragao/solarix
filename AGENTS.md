@@ -1,7 +1,7 @@
 # AGENTS.md — Solarix
 
 **Project:** Solarix
-**Target contract:** v0.2.0 development workflow, preserving the v0.1.0 runtime contract
+**Target contract:** v0.3.0 `rsx!` workflow, preserving the v0.1.0 runtime contract
 **Rust edition:** 2024
 **Targets:** WASM client + native Rust SSR
 **Document status:** normative rules for AI agents and automated contributors.
@@ -14,7 +14,7 @@ This file defines how AI agents must understand, plan, modify, test, and documen
 
 You are working on **Solarix**, a Rust UI library/framework whose `.rs` components author declarative JSX-like markup with the `rsx!` procedural macro.
 
-The `solarix-macros` procedural macro expands `rsx! { ... }` into ordinary Rust inline during compilation. The legacy `.rsx` compiler crate (`solarix-compiler` / `solarix-c`) has been removed. The Rust compiler (`rustc`) remains responsible for validating Rust syntax, types, visibility, lifetimes, ownership, and borrowing.
+The `solarix-macros` procedural macro expands `rsx! { ... }` into ordinary Rust inline during compilation. The Rust compiler (`rustc`) remains responsible for validating Rust syntax, types, visibility, lifetimes, ownership, and borrowing.
 
 Solarix has two targets:
 
@@ -56,13 +56,13 @@ Read the corresponding specification before changing a subsystem:
 | Development server, watcher, reload, and HMR | `DEV_SERVER_SPEC.md` |
 | Client-side router: routes, params, query, navigation, SSR/hydration, dev fallback | `ROUTER_SPEC.md` |
 
-If a specification is missing, incomplete, or contradictory, identify the gap and record the resolution in the normative documents before implementation. A material public-contract change requires an explicit owner decision; this branch's approved v0.2.0 decisions are recorded in `IMPLEMENTATION_CONTRACT_ADDENDUM.md`.
+If a specification is missing, incomplete, or contradictory, identify the gap and record the resolution in the normative documents before implementation. A material public-contract change requires an explicit owner decision; this branch's approved v0.3.0 decisions are recorded in `IMPLEMENTATION_CONTRACT_ADDENDUM.md`.
 
 ## 3. Non-negotiable v0.1.0 invariants
 
 The following rules are mandatory. Do not weaken them to make implementation easier.
 
-1. `rsx! { ... }` expands into ordinary Rust via `solarix-macros`; `rustc` remains the Rust compiler. `.rsx` files and `solarix-c` builds are removed.
+1. `rsx! { ... }` expands into ordinary Rust via `solarix-macros`; `rustc` remains the Rust compiler. Source files are ordinary `.rs` files.
 2. The public component syntax is JSX-like, never a function call with a struct literal.
 3. There are two targets: client DOM in WASM and native SSR.
 4. There is no Virtual DOM, tree reconciliation, or tree diffing.
@@ -163,9 +163,9 @@ The public markup entry point is the `rsx!` procedural macro in `solarix-macros`
 ### 5.3 Diagnostics and legacy tools
 
 - Diagnose malformed/unbalanced tags, mismatched closing names, duplicate attributes/props, void-element children, unterminated slots, empty/unsupported expression categories, unsupported directives/modifiers, invalid spread syntax, and ambiguous `<`.
-- `solarix-c`, `.rsx` file compilation, `css!`, `.rsx` `mod` pre-passes, and the `solarix-compiler` crate are removed.
-- Authors use native Rust `mod` declarations and `include_str!`/other Rust mechanisms instead of `css!`.
-- `solarix-cli` mirrors `.rs` sources into `src/generated/{client,ssr}/`, discovers native `mod name;` declarations, and observes `.rs` and `.css` files. No `solarix-c` binary or compiler crate exists.
+- There is no separate markup compiler crate or binary; `rsx!` expands inside `rustc`.
+- Authors use native Rust `mod` declarations, `include_str!`, and other normal Rust mechanisms for source and CSS assets.
+- `solarix-cli` mirrors `.rs` sources into `src/generated/{client,ssr}/`, discovers native `mod name;` declarations, and observes `.rs` and `.css` files.
 
 ## 6. Reactivity and scheduler
 
@@ -371,9 +371,9 @@ The following items are explicitly out of scope. Do not introduce them for conve
 
 A future idea may be recorded as a proposal, but it must not enter the implementation without an explicit decision and contract update.
 
-### 11.1 v0.2.0/v0.3.0 development tooling
+### 11.1 v0.3.0 development tooling
 
-The v0.2.0 branch is authorized to implement the development workflow in
+The v0.3.0 branch is authorized to implement the development workflow in
 `DEV_SERVER_SPEC.md` with exactly one new package, `solarix-cli`. That
 host-only package contains the scaffold, supervisor, HTTP server, watcher,
 WebSocket protocol, diagnostics, reload, and root-scoped HMR. Do not split
@@ -397,7 +397,7 @@ fail the build with an explicit diagnostic.
 
 The branch is also authorized to implement a client-side router as specified
 in `ROUTER_SPEC.md`: native `<Router>`, `<Route path="/">`, `<Link href="/">`,
-`use_params()`, `use_query()`, and `navigate()` in `.rsx`, with SSR rendering
+`use_params()`, `use_query()`, and `navigate()` in `rsx!`, with SSR rendering
 the route matching the request path and the client hydrating and taking over.
 The router reuses the existing dynamic-range mechanism for page swaps and does
 not preserve page state between routes.
@@ -413,7 +413,7 @@ invariants. In particular, hot replacement must dispose the old root before
 activating the new one, must not introduce a Virtual DOM or keyed
 reconciliation, and must not preserve arbitrary signals, memos, props,
 component identity, list identity, or `Children` by inspecting private runtime
-state. There is no automatic HMR state serialization in v0.2.0.
+state. There is no automatic HMR state serialization in v0.3.0.
 
 The development event protocol is versioned JSON `solarix-dev/v1`. The browser
 bootstrap exposes `mount`, `hydrate`, and `dispose`, and hydration remains
@@ -422,7 +422,7 @@ back to full reload. The browser may retain an internal compiled WASM module,
 but no old instance, closure, listener, effect, range, or root reference may
 remain active.
 
-The v0.2.0 operational decisions are fixed as follows:
+The v0.3.0 operational decisions are fixed as follows:
 
 - `dispose` releases resources only; `unmount` releases resources and removes
   the exact root DOM node. Root HMR performs both before mounting the new root.
@@ -501,14 +501,14 @@ Before considering v0.1.0 ready, tests must exist for:
 - Hydration with missing, duplicate, reordered markers, incorrect types, and extra nodes.
 - Hydration failure without active listeners or duplicated DOM.
 
-Before considering v0.2.0 ready, tests must also exist for:
+Before considering v0.3.0 ready, tests must also exist for:
 
 - `solarix new`, `solarix init`, and scaffolded `cargo run` startup;
 - one-source client/SSR generation and atomic asset publication;
 - watcher debounce, stale-generation suppression, and clean shutdown;
 - native SSR child health checks and process swapping;
 - `solarix-dev/v1` WebSocket handshake, reconnect, and ordering;
-- generated-Rust-to-`.rsx` source mapping for Rust diagnostics;
+- generated-Rust-to-authored-`.rs` source mapping for Rust diagnostics;
 - browser overlay, full reload, root HMR, and HMR fallback;
 - disposal of old effects, listeners, ranges, callbacks, and root handles;
 - production exclusion of watcher, WebSocket, overlay, reload, HMR, and source
@@ -522,7 +522,7 @@ Before considering v0.2.0 ready, tests must also exist for:
 - `scripts/verify-v030-release.sh` passes, packaging all six packages and
   rehearsing publication with `cargo publish --dry-run` for the three base
   packages (`solarix-reactivity`, `solarix-ssr`, `solarix-macros`) plus any
-  dependent package whose `0.2.0` workspace dependencies exist on crates.io
+  dependent package whose `0.3.0` workspace dependencies exist on crates.io
   (all six once the `0.3.0` versions are published);
 - `scripts/verify-v030-build.sh` passes, proving `solarix build` output
   structure, absence of development material, production binary serving, and
@@ -561,7 +561,7 @@ An implementation that contradicts the specification must not be treated as a ne
 
 ## 16. Security and robustness
 
-- Treat `.rsx`, attributes, text, SSR payloads, and hydration data as potentially untrusted input.
+- Treat `rsx!` markup, attributes, text, SSR payloads, and hydration data as potentially untrusted input.
 - Apply context-sensitive escaping; never use raw HTML concatenation to bypass the template system.
 - Validate markers, versions, and structure before activating effects/listeners.
 - Do not trust DOM indices persisted across dynamic mutations.

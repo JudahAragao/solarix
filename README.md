@@ -53,8 +53,8 @@ Read in this order. MUST/MUST NOT are normative.
 
 The generated reader copy is `SOLARIX_ALL_SPECS.md`.
 
-`MIGRATION_GUIDE_v0.3.0.md` explains how to move from the v0.2.0 `.rsx` file
-compiler to `rsx!` in `.rs` files.
+`MIGRATION_GUIDE_v0.3.0.md` explains how to move from the previous file-based
+markup workflow to `rsx!` in `.rs` files.
 
 ## Packages
 
@@ -104,7 +104,8 @@ rsx! {
   guard while the children render.
 - `useContext(&ctx) -> T` reads the nearest provided value or the default.
 - `Context::provide(value, || ...)` is the manual guard form.
-- `ContextProviderProps<T>` exists for custom provider components.
+- `ContextProviderProps<T>` is constructed by the macro for `<ctx.Provider>`
+  lowering on both client and SSR.
 - `createStore(value)` is a thin alias for `create_signal(value)` returning
   `(ReadSignal<T>, WriteSignal<T>)`.
 
@@ -114,8 +115,10 @@ rsx! {
   source order. The macro never inserts `.clone()`.
 - `{...props}` is supported only on native elements. The value must implement
   `solarix::SpreadProps`; the generated code calls `solarix::spread_props`.
-  Supported value types are `bool`, `i32`, `String`, and `&'static str`.
-  Spreading on a component is rejected with `E-SPREAD-COMPONENT`.
+  Supported value types are `bool`, `i32`, `String`, and `&'static str`;
+  unsupported runtime value types fail explicitly (client throws, SSR panics)
+  rather than producing an empty attribute. Spreading on a component is
+  rejected with `E-SPREAD-COMPONENT`.
 
 ## Examples
 
@@ -130,7 +133,8 @@ rsx! {
 - The macro reconstructs markup source from tokens; a regression test covers
   spaces between static text and slots.
 - Each `rsx!` invocation has its own slot ID space. Nested component templates
-  can reuse marker IDs across templates.
+  can reuse marker IDs across templates; hydration resolves markers within the
+  active component/range scope and rejects duplicates inside one template.
 - No Virtual DOM, fragments, keyed reconciliation, Suspense/streaming SSR,
   granular hydration, event delegation, native desktop/mobile, or `Send`/`Sync`
   guarantees.

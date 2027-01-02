@@ -40,11 +40,21 @@ type AppRoot = String;
 use solarix::prelude::*;
 use solarix::rsx;
 
+struct ChildProps {
+    context: Context<&'static str>,
+}
+
+fn Child(props: ChildProps) -> AppRoot {
+    let value = useContext(&props.context);
+    rsx! { <span id="provider-value">{value}</span> }
+}
+
 pub fn App() -> AppRoot {
     let (count, set_count) = create_signal(0);
+    let theme = createContext("dark");
     let count_text = count.clone();
     let count_range = count.clone();
-    rsx! { <div><button onClick={move |_| set_count.update(|value| *value += 1)}>Click</button><p>{count_text.get()}</p>{if count_range.get() > 0 { <span>active</span> } else { <span>idle</span> }}</div> }
+    rsx! { <div><button onClick={move |_| set_count.update(|value| *value += 1)}>Click</button><p>{count_text.get()}</p>{if count_range.get() > 0 { <span>active</span> } else { <span>idle</span> }}<theme.Provider value={"light"}><Child context={theme.clone()} /></theme.Provider></div> }
 }
 ''')
 PY
@@ -125,6 +135,11 @@ try:
         "return document.querySelector('p')?.textContent === '1' && document.body.innerText.includes('active')",
         timeout=10,
         description="initial listener/range interaction",
+    )
+    wait_until(
+        "return document.querySelector('#provider-value')?.textContent === 'light'",
+        timeout=10,
+        description="client provider value",
     )
     script("window.__solarix_oldRoot = document.querySelector('#app > *'); window.__solarix_oldButton = document.querySelector('button'); window.__solarix_oldP = document.querySelector('p'); return true;")
 

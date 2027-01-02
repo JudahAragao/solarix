@@ -573,16 +573,45 @@ fn walk_nodes(root: &Node, visit: &mut impl FnMut(&Node) -> bool) -> bool {
     false
 }
 
+fn node_within_scope(candidate: &Node, scope: &[Node]) -> bool {
+    if scope.is_empty() {
+        return true;
+    }
+    let mut current = Some(candidate.clone());
+    while let Some(node) = current {
+        if scope.iter().any(|root| node.is_same_node(Some(root))) {
+            return true;
+        }
+        current = node.parent_node();
+    }
+    false
+}
+
 /// Resolves a versioned hydration comment in one preorder walk.
 pub fn find_marker(root: &DomNode, marker: &str) -> Result<DomNode, JsValue> {
     let mounted = Rc::clone(&root.mounted);
     // Index-first lookup: during hydration the preflight walk already
     // registered every marker, so this is O(1) and never traverses the tree.
     if let Some(found) = HYDRATION_MARKER_INDEX.with(|index| {
-        index
-            .borrow()
-            .as_ref()
-            .and_then(|index| index.get(marker).cloned())
+        index.borrow().as_ref().and_then(|index| {
+            let candidates = index.get(marker)?;
+            let scope = if hydration_target_active() {
+                HYDRATION_TARGETS.with(|targets| {
+                    targets
+                        .borrow()
+                        .last()
+                        .map(|target| target.nodes.clone())
+                        .unwrap_or_default()
+                })
+            } else {
+                vec![root.node.clone()]
+            };
+            candidates
+                .iter()
+                .find(|candidate| node_within_scope(candidate, &scope))
+                .cloned()
+                .or_else(|| candidates.last().cloned())
+        })
     }) {
         return Ok(DomNode::from_node_with_mounted(found, Rc::clone(&mounted)));
     }
@@ -896,7 +925,8 @@ thread_local! {
     static HYDRATION_CONSUMED: Cell<bool> = const { Cell::new(false) };
     static HYDRATION_TARGETS: RefCell<Vec<HydrationTarget>> = const { RefCell::new(Vec::new()) };
     static HYDRATION_FAILURE: RefCell<Option<JsValue>> = const { RefCell::new(None) };
-    static HYDRATION_MARKER_INDEX: RefCell<Option<std::collections::HashMap<String, Node>>> = const { RefCell::new(None) };
+    static HYDRATION_MARKER_INDEX: RefCell<Option<std::collections::HashMap<String, Vec<Node>>>> =
+        const { RefCell::new(None) };
     /// Number of full-tree marker walks performed. Incremented every time
     /// `find_marker` falls back to traversing the DOM tree instead of
     /// consulting the preflight-built index. Compiled unconditionally so
@@ -1041,15 +1071,9 @@ pub(crate) fn clone_template_for_hydration(html: &str) -> Result<DomNode, JsValu
         let target = targets
             .last_mut()
             .ok_or_else(|| dom_error("missing hydration target"))?;
-        let end = target.cursor + expected_nodes.len();
-        if end > target.nodes.len() {
-            return Err(dom_error(
-                "hydration output has more roots than the server range",
-            ));
-        }
-        let actual = target.nodes[target.cursor..end].to_vec();
+        let actual = target.nodes[target.cursor..].to_vec();
         compare_hydration_children(&expected_nodes, &actual)?;
-        target.cursor = end;
+        target.cursor = target.nodes.len();
         target.current = actual;
         Ok(expected.adopted())
     })
@@ -1362,7 +1386,10 @@ fn compare_hydration_node(expected: &Node, actual: &Node) -> Result<(), JsValue>
         if let Some(value) = expected_value {
             HYDRATION_MARKER_INDEX.with(|index| {
                 if let Some(index) = index.borrow_mut().as_mut() {
-                    index.insert(value.to_owned(), actual.clone());
+                    index
+                        .entry(value.to_owned())
+                        .or_default()
+                        .push(actual.clone());
                 }
             });
         }
@@ -1719,6 +1746,11 @@ impl Children {
         Self {
             payload: Some(ChildrenPayload::Deferred(Box::new(render))),
         }
+    }
+
+    /// Consumes the one-shot child payload and returns the rendered fragment.
+    pub fn into_fragment(self) -> DomNode {
+        self.take_fragment()
     }
 
     fn take_fragment(mut self) -> DomNode {
@@ -2873,6 +2905,13 @@ fn record_cleanup_error(
     {
         *first_error = Some(error);
     }
+}
+
+/// Builds the explicit client error for an unsupported spread prop value type.
+pub fn spread_type_error(attribute: &str) -> JsValue {
+    dom_error(format!(
+        "unsupported spread prop value type for `{attribute}`: expected bool, i32, String, or &'static str"
+    ))
 }
 
 /// Installs a context value in `scope` for generated provider code.

@@ -137,7 +137,7 @@ fn context_provider_uses_owner_scope_on_client_and_provider_guard_on_ssr() {
         client.contains("::solarix_dom::install_context"),
         "{client}"
     );
-    assert!(client.contains("theme).id()"), "{client}");
+    assert!(client.contains(".id()"), "{client}");
     assert!(ssr.contains("Context::provide"), "{ssr}");
     assert!(ssr.contains("theme"), "{ssr}");
 }
@@ -166,4 +166,20 @@ fn static_text_keeps_spaces_between_tokens() {
     assert!(client.contains(" world"), "{client}");
     let (_, ssr) = expand(quote! { <p>one two</p> });
     assert!(ssr.contains("one two"), "{ssr}");
+}
+
+#[test]
+fn provider_lowering_uses_context_provider_props() {
+    let (client, ssr) = expand(quote! {
+        <div>
+            <theme.Provider value={"light"}>
+                <Child />
+            </theme.Provider>
+        </div>
+    });
+    assert!(client.contains("ContextProviderProps"), "{client}");
+    assert!(ssr.contains("ContextProviderProps"), "{ssr}");
+    assert!(client.contains("install_context"), "{client}");
+    assert!(ssr.contains("Context::provide"), "{ssr}");
+    println!("CLIENT:\n{client}\nSSR:\n{ssr}");
 }

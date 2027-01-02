@@ -1071,7 +1071,7 @@ impl Compiler<'_> {
                     };
                     let el = self.client_element_handle(builder, &mut handle, path);
                     builder.actions.push(format!(
-                        "::solarix::spread_props(&({rewritten}), |__solarix_name, __solarix_value| {{\n    let __solarix_element = {el}.clone();\n    let __solarix_text = if let Some(__v) = __solarix_value.downcast_ref::<bool>() {{\n        if *__v {{ ::std::string::String::from(\"true\") }} else {{ ::std::string::String::from(\"false\") }}\n    }} else if let Some(__v) = __solarix_value.downcast_ref::<i32>() {{\n        ::std::format!(\"{{}}\", __v)\n    }} else if let Some(__v) = __solarix_value.downcast_ref::<String>() {{\n        __v.clone()\n    }} else if let Some(__v) = __solarix_value.downcast_ref::<&'static str>() {{\n        ::std::string::String::from(*__v)\n    }} else {{\n        ::std::string::String::new()\n    }};\n    let _ = __solarix_element.set_attribute(__solarix_name, &__solarix_text);\n}});"
+                        "::solarix::spread_props(&({rewritten}), |__solarix_name, __solarix_value| {{\n    let __solarix_element = {el}.clone();\n    let __solarix_text = if let Some(__v) = __solarix_value.downcast_ref::<bool>() {{\n        if *__v {{ ::std::string::String::from(\"true\") }} else {{ ::std::string::String::from(\"false\") }}\n    }} else if let Some(__v) = __solarix_value.downcast_ref::<i32>() {{\n        ::std::format!(\"{{}}\", __v)\n    }} else if let Some(__v) = __solarix_value.downcast_ref::<String>() {{\n        __v.clone()\n    }} else if let Some(__v) = __solarix_value.downcast_ref::<&'static str>() {{\n        ::std::string::String::from(*__v)\n    }} else {{\n        ::solarix_dom::throw(::solarix_dom::spread_type_error(__solarix_name))\n    }};\n    __solarix_element.set_attribute(__solarix_name, &__solarix_text).unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));\n}});"
                     ));
                 }
                 AttrValue::Dynamic { expr_span, .. } => {
@@ -1285,7 +1285,7 @@ impl Compiler<'_> {
             return;
         }
         builder.actions.push(format!(
-            "::solarix_dom::handle_result(::solarix_dom::component_range(&__solarix_rs_{id}, &__solarix_re_{id}, move || {{\n    let __solarix_scope = ::solarix_dom::child_scope().unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));\n    let __solarix_scope_guard = __solarix_scope.install();\n    ::solarix_dom::install_context(&__solarix_scope, ({context}).id(), ::std::rc::Rc::new({value})).unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));\n    let __solarix_component = {fragment};\n    drop(__solarix_scope_guard);\n    ::solarix_dom::attach_owner(__solarix_component, __solarix_scope)\n}}));"
+            "::solarix_dom::handle_result(::solarix_dom::component_range(&__solarix_rs_{id}, &__solarix_re_{id}, move || {{\n    let __solarix_scope = ::solarix_dom::child_scope().unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));\n    let __solarix_scope_guard = __solarix_scope.install();\n    let __solarix_context = ({context}).clone();\n    let __solarix_props = ::solarix::ContextProviderProps {{ value: {value}, children: ::solarix::Children::deferred(move || {fragment}) }};\n    let ::solarix::ContextProviderProps {{ value: __solarix_value, children: __solarix_children }} = __solarix_props;\n    ::solarix_dom::install_context(&__solarix_scope, __solarix_context.id(), ::std::rc::Rc::new(__solarix_value)).unwrap_or_else(|__solarix_error| ::solarix_dom::throw(__solarix_error));\n    let __solarix_component = __solarix_children.into_fragment();\n    drop(__solarix_scope_guard);\n    ::solarix_dom::attach_owner(__solarix_component, __solarix_scope)\n}}));"
         ));
     }
 
@@ -1458,7 +1458,7 @@ impl Compiler<'_> {
                         return;
                     };
                     builder.statements.push(format!(
-                        "::solarix::spread_props(&({rewritten}), |__solarix_name, __solarix_value| {{\n    __solarix_html.push(char::from(34u8));\n    __solarix_html.push_str(__solarix_name);\n    __solarix_html.push_str(\"=\\\"\");\n    let __solarix_text = if let Some(__v) = __solarix_value.downcast_ref::<bool>() {{\n        if *__v {{ ::std::string::String::from(\"true\") }} else {{ ::std::string::String::from(\"false\") }}\n    }} else if let Some(__v) = __solarix_value.downcast_ref::<i32>() {{\n        ::std::format!(\"{{}}\", __v)\n    }} else if let Some(__v) = __solarix_value.downcast_ref::<String>() {{\n        __v.clone()\n    }} else if let Some(__v) = __solarix_value.downcast_ref::<&'static str>() {{\n        ::std::string::String::from(*__v)\n    }} else {{\n        ::std::string::String::new()\n    }};\n    __solarix_html.push_str(&::solarix_ssr::escape_attr(&__solarix_text));\n    __solarix_html.push(char::from(34u8));\n}});"
+                        "::solarix::spread_props(&({rewritten}), |__solarix_name, __solarix_value| {{\n    __solarix_html.push(char::from(34u8));\n    __solarix_html.push_str(__solarix_name);\n    __solarix_html.push_str(\"=\\\"\");\n    let __solarix_text = if let Some(__v) = __solarix_value.downcast_ref::<bool>() {{\n        if *__v {{ ::std::string::String::from(\"true\") }} else {{ ::std::string::String::from(\"false\") }}\n    }} else if let Some(__v) = __solarix_value.downcast_ref::<i32>() {{\n        ::std::format!(\"{{}}\", __v)\n    }} else if let Some(__v) = __solarix_value.downcast_ref::<String>() {{\n        __v.clone()\n    }} else if let Some(__v) = __solarix_value.downcast_ref::<&'static str>() {{\n        ::std::string::String::from(*__v)\n    }} else {{\n        ::std::panic!(\"unsupported spread prop value type for `{{}}`: expected bool, i32, String, or &'static str\", __solarix_name)\n    }};\n    __solarix_html.push_str(&::solarix_ssr::escape_attr(&__solarix_text));\n    __solarix_html.push(char::from(34u8));\n}});"
                     ));
                 }
                 AttrValue::Empty => {
@@ -1585,7 +1585,7 @@ impl Compiler<'_> {
             return;
         }
         builder.statements.push(format!(
-            "::solarix_ssr::push_trusted_html(&mut __solarix_html, ::solarix_ssr::TrustedHtml::from_trusted_string(::solarix::reactivity::Context::provide(&({context}), {value}, || {fragment})));"
+            "let __solarix_context = ({context}).clone();\n    let __solarix_props = ::solarix::ContextProviderProps {{ value: {value}, children: ::solarix::Children::deferred(move || {{ {fragment} }}) }};\n    let ::solarix::ContextProviderProps {{ value: __solarix_value, children: __solarix_children }} = __solarix_props;\n    ::solarix_ssr::push_trusted_html(&mut __solarix_html, ::solarix_ssr::TrustedHtml::from_trusted_string(::solarix::reactivity::Context::provide(&__solarix_context, __solarix_value, || {{ let mut __solarix_provided = ::std::string::String::new(); ::solarix_ssr::push_children(&mut __solarix_provided, __solarix_children); __solarix_provided }})));"
         ));
         self.ssr_push(builder, &format!("<!--solarix:v1:re{component_slot}-->"));
     }

@@ -127,21 +127,44 @@ pub use router::{
     render_router, render_router_for_path, set_router_path, split_path_query, with_router_path,
 };
 
+enum ChildrenPayload {
+    Rendered(Option<TrustedHtml>),
+    Deferred(Option<Box<dyn FnOnce() -> String>>),
+}
+
 pub struct Children {
-    html: Option<TrustedHtml>,
+    payload: ChildrenPayload,
 }
 
 impl Children {
     pub fn from_trusted_html(html: String) -> Self {
         Self {
-            html: Some(TrustedHtml::from_trusted_string(html)),
+            payload: ChildrenPayload::Rendered(Some(TrustedHtml::from_trusted_string(html))),
         }
     }
 
-    fn take_html(mut self) -> TrustedHtml {
-        self.html
-            .take()
-            .unwrap_or_else(|| panic!("Solarix SSR Children was consumed more than once"))
+    /// Creates a one-shot child payload rendered when the parent consumes it.
+    /// This lets provider children render while the context value is active.
+    pub fn deferred<F>(render: F) -> Self
+    where
+        F: FnOnce() -> String + 'static,
+    {
+        Self {
+            payload: ChildrenPayload::Deferred(Some(Box::new(render))),
+        }
+    }
+
+    fn take_html(self) -> TrustedHtml {
+        match self.payload {
+            ChildrenPayload::Rendered(Some(html)) => html,
+            ChildrenPayload::Rendered(None) | ChildrenPayload::Deferred(None) => {
+                panic!("Solarix SSR Children was consumed more than once")
+            }
+            ChildrenPayload::Deferred(Some(render)) => {
+                let html = render();
+                TrustedHtml::from_trusted_string(html)
+            }
+        }
     }
 }
 

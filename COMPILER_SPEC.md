@@ -4,9 +4,8 @@
 
 In v0.3.0 the public markup entry point is the `rsx!` procedural macro in
 `solarix-macros`. It parses JSX-like markup tokens and emits ordinary Rust
-inline during `rustc` compilation. The legacy `.rsx`-to-`.rs` compiler and
-`solarix-c` binary and the `solarix-compiler` crate have been removed from the
-workspace. `rustc` expands `rsx!` and reports diagnostics directly.
+inline during `rustc` compilation. There is no separate markup compiler crate
+or binary. `rustc` expands `rsx!` and reports diagnostics directly.
 
 `rustc` remains the Rust compiler: it validates generated Rust syntax, types,
 visibility, lifetimes, ownership, and borrowing. The macro is not a Rust parser
@@ -95,16 +94,16 @@ and invalid spread syntax.
   `E-ROUTE-MULTIPLE-ROUTERS`.
 - Identical source produces deterministic output.
 
-## 6. v0.3.0 changes from the `.rsx` compiler
+## 6. v0.3.0 authoring and CLI generation
 
-- `.rsx` file compilation, `css!`, and `mod name;` item pre-passes are removed.
-  Authors use native Rust `mod` declarations and `include_str!`/other Rust
-  mechanisms for CSS in their `.rs` sources.
+- Markup is authored inside `rsx! { ... }` in ordinary `.rs` source files.
+  Authors use native Rust `mod` declarations, `include_str!`, and other normal
+  Rust mechanisms for source and CSS assets.
 - `solarix-cli` mirrors `.rs` source files into `src/generated/{client,ssr}/`
   and discovers native `mod name;` declarations to mirror sibling modules.
   Diagnostics come from `rustc` against the authored `.rs` lines.
-- There is no `solarix-c` binary or compiler crate; macro expansion
-  happens inside `rustc`.
+- Macro expansion happens inside `rustc`; there is no separate compiler binary
+  or crate.
 
 ## 7. Required tests
 
@@ -122,12 +121,21 @@ and invalid spread syntax.
 - `<ctx.Provider value={expr}>children</ctx.Provider>` is recognized as a
   special component when the tag ends in `.Provider` and the prefix is a Rust
   path. The provider accepts exactly one `value` prop and optional children.
+- Both targets construct the real `::solarix::ContextProviderProps<T>` with
+  `value` and one-shot `children` fields, then destructure it.
 - Client output creates a child `OwnerScope`, installs it, stores the value with
-  `install_context`, renders the children fragment, and attaches ownership.
-- SSR output wraps the children fragment in `Context::provide` and writes the
-  trusted HTML between the normal `rs`/`re` range markers.
+  `install_context`, consumes `children.into_fragment()`, and attaches
+  ownership. Provider values are snapshots for that component instance; no
+  implicit component re-execution occurs.
+- SSR output builds deferred `Children`, wraps the rendered children in
+  `Context::provide`, and writes the trusted HTML between the normal `rs`/`re`
+  range markers.
 - Diagnostics: `E-PROVIDER-VALUE` (missing or empty `value`),
   `E-PROVIDER-ATTR` (unknown or duplicate prop), `E-SPREAD-COMPONENT` (spread on
   a provider).
 - Token reconstruction inserts a separating space before `{` and after a word
   so inline markup text such as `Hello {name} world` keeps its spaces.
+- Spread values support `bool`, `i32`, `String`, and `&'static str`. Other
+  runtime value types fail explicitly: client throws a JavaScript error from
+  `spread_type_error`; SSR panics with an actionable message. They are never
+  silently converted to empty attributes.
