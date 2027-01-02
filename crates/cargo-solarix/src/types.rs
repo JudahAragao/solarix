@@ -1,6 +1,6 @@
 //! Host-side artifact and diagnostic types used by the CLI.
 //!
-//! The v0.3.0 workflow mirrors `.rs` files verbatim and lets `rsx!` expand in
+//! The v0.4.0 workflow mirrors `.rs` files verbatim and lets `rsx!` expand in
 //! `rustc`. These types describe the mirrored units and the Rust diagnostic
 //! spans that the CLI remaps back to authored `.rs` files.
 

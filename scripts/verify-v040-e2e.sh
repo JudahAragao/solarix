@@ -6,7 +6,7 @@ set -euo pipefail
 # library so it does not introduce another workspace package.
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-work_root="$(mktemp -d "${TMPDIR:-/tmp}/solarix-v030-e2e.XXXXXX")"
+work_root="$(mktemp -d "${TMPDIR:-/tmp}/solarix-v040-e2e.XXXXXX")"
 app_root="$work_root/app"
 port="${SOLARIX_E2E_PORT:-39123}"
 client_only_port=$((port + 1))

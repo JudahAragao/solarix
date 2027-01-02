@@ -9,7 +9,7 @@ set -euo pipefail
 # fallback.
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-work_root="$(mktemp -d "${TMPDIR:-/tmp}/solarix-v030-router.XXXXXX")"
+work_root="$(mktemp -d "${TMPDIR:-/tmp}/solarix-v040-router.XXXXXX")"
 app_root="$work_root/app"
 ssr_port="${SOLARIX_ROUTER_PORT:-39241}"
 dev_port="${SOLARIX_ROUTER_DEV_PORT:-39243}"

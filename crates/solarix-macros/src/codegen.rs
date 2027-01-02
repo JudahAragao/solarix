@@ -1168,7 +1168,7 @@ impl Compiler<'_> {
                     self.error(
                         attr.span,
                         "E-SPREAD-COMPONENT",
-                        "prop spreading on components is not supported in v0.3.0; spread native element attributes instead",
+                        "prop spreading on components is not supported in v0.4.0; spread native element attributes instead",
                     );
                     return;
                 }
@@ -1536,7 +1536,7 @@ impl Compiler<'_> {
                     self.error(
                         attr.span,
                         "E-SPREAD-COMPONENT",
-                        "prop spreading on components is not supported in v0.3.0; spread native element attributes instead",
+                        "prop spreading on components is not supported in v0.4.0; spread native element attributes instead",
                     );
                     return;
                 }

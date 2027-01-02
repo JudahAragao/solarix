@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-work_root="$(mktemp -d "${TMPDIR:-/tmp}/solarix-v030-build.XXXXXX")"
+work_root="$(mktemp -d "${TMPDIR:-/tmp}/solarix-v040-build.XXXXXX")"
 app_root="$work_root/app"
 ssr_port="${SOLARIX_BUILD_PORT:-39131}"
 static_port="${SOLARIX_BUILD_STATIC_PORT:-39132}"

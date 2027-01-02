@@ -1201,7 +1201,7 @@ fn stale_scaffold_error(message: String, file: Option<String>) -> DevError {
 }
 
 /// Checks that the application was scaffolded by this CLI version and that
-/// its include! paths point at the v0.2.0 generated layout.
+/// its include! paths point at the v0.4.0 generated layout.
 fn check_scaffold_current(root: &Path) -> Result<(), DevError> {
     let version_file = root.join(".solarix").join("scaffold-version");
     if !version_file.exists() {
@@ -5863,7 +5863,7 @@ pub fn Menu() -> DomNode {
 
         let tree = compile_tree(&root, &config, 1).expect("compile tree");
 
-        // CSS directives were removed in v0.3.0; styles stay empty and the
+        // CSS directives were removed in v0.4.0; styles stay empty and the
         // authored .rs sources are mirrored verbatim.
         assert!(tree.styles.is_empty());
         assert_eq!(tree.units.len(), 3);

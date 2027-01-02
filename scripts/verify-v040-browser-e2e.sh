@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-work_root="$(mktemp -d "${TMPDIR:-/tmp}/solarix-v030-browser.XXXXXX")"
+work_root="$(mktemp -d "${TMPDIR:-/tmp}/solarix-v040-browser.XXXXXX")"
 app_root="$work_root/app"
 server_port="${SOLARIX_BROWSER_PORT:-39124}"
 driver_port="${SOLARIX_WEBDRIVER_PORT:-9515}"
