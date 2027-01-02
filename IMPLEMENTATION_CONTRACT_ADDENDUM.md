@@ -55,7 +55,7 @@ activation.
 
 ## 2. Fixed v0.1.0 invariants
 
-1. `.rsx` -> `.rs`; `rustc` remains the Rust compiler.
+1. `rsx! { ... }` expands into ordinary Rust via `solarix-macros`; `rustc` remains the Rust compiler. Source files are ordinary `.rs` files.
 2. Two targets: client DOM and native SSR.
 3. No Virtual DOM or tree diff.
 4. Components execute once per instance.
