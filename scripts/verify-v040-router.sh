@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Reproducible gate for the v0.3.0 client-side router (ROUTER_SPEC.md).
+# Reproducible gate for the v0.4.0 client-side router (ROUTER_SPEC.md).
 # It validates that a scaffold using <Router>/<Route>/<Link> compiles, builds,
 # renders the matching SSR route, hydrates in a real browser, supports params,
 # query strings, pushState, popstate, scroll restoration, client guards, and
@@ -682,4 +682,4 @@ kill "$ssr_pid" 2>/dev/null || true
 wait "$ssr_pid" 2>/dev/null || true
 ssr_pid=""
 
-echo "solarix v0.3.0 router gate passed"
+echo "solarix v0.4.0 router gate passed"

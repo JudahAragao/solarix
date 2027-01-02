@@ -98,4 +98,4 @@ if strings "$wasm" | grep -E -q 'solarix-dev|__solarix/(ws|manifest|diagnostics)
     exit 1
 fi
 
-echo "solarix v0.3.0 production-exclusion gate passed"
+echo "solarix v0.4.0 production-exclusion gate passed"

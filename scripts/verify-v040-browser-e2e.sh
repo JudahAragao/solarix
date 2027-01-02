@@ -220,4 +220,4 @@ then
     exit 1
 fi
 
-echo "solarix v0.3.0 browser HMR gate passed"
+echo "solarix v0.4.0 browser HMR gate passed"

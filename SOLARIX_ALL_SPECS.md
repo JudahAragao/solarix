@@ -1,4 +1,4 @@
-# Solarix v0.3.0 — Complete Architecture Specifications
+# Solarix v0.4.0 — Complete Architecture Specifications
 
 ---
 # Document: README.md
@@ -839,7 +839,7 @@ failure from activating a partial hydrated tree.
 
 Text updates only its node; sibling insertion never retargets effects; nested ranges preserve slot identity; detached handles report errors; attribute/property targets are correct; repeated mounts resolve deterministically.
 
-## 10. v0.2.0 development replacement
+## 10. v0.4.0 development replacement
 
 Development hot replacement is root-scoped. Before a new generated client root
 is activated, the current root MUST be disposed through the same public
@@ -853,9 +853,9 @@ reuse stale slot handles.
 
 Root replacement does not preserve component identity, keyed list identity,
 signals, memos, props, `Children`, or arbitrary application state. No state
-crosses the replacement boundary in v0.2.0.
+crosses the replacement boundary in v0.4.0.
 
-The v0.2.0 development contract does not provide automatic state
+The v0.4.0 development contract does not provide automatic state
 serialization; signals, memos, props, `Children`, component identity, and list
 identity are recreated on replacement. The generated client bootstrap exposes
 `mount`, `hydrate`, and `dispose` operations through `wasm-bindgen`, and the

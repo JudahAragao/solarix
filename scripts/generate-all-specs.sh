@@ -7,7 +7,7 @@ temporary="$(mktemp)"
 trap 'rm -f "$temporary"' EXIT
 
 {
-    printf '%s\n\n' '# Solarix v0.3.0 — Complete Architecture Specifications'
+    printf '%s\n\n' '# Solarix v0.4.0 — Complete Architecture Specifications'
     documents=(
         README.md
         IMPLEMENTATION_CONTRACT_ADDENDUM.md

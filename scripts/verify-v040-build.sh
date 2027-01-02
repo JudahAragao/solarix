@@ -269,4 +269,4 @@ finally:
     request("DELETE", f"/session/{session_id}")
 PY
 
-echo "solarix v0.3.0 build gate passed"
+echo "solarix v0.4.0 build gate passed"
