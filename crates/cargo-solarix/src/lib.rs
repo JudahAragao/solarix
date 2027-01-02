@@ -891,13 +891,15 @@ fn run_build_in(root_path: &Path, args: &mut impl Iterator<Item = String>) -> Re
         .map(|(path, map)| (path.as_ref(), *map))
         .collect();
 
-    run_cargo_build(
-        &root,
-        &["build", "--release", "--bin", "solarix-ssr"],
-        "SSR release build",
-        &ssr_map_refs,
-        0,
-    )?;
+    if config.ssr {
+        run_cargo_build(
+            &root,
+            &["build", "--release", "--bin", "solarix-ssr"],
+            "SSR release build",
+            &ssr_map_refs,
+            0,
+        )?;
+    }
     ensure_wasm_target(0)?;
     run_cargo_build(
         &root,
@@ -1569,6 +1571,31 @@ solarix-ssr = "{version}"
 # static scaffold.
 [lints.cargo]
 unused_dependencies = "allow"
+
+# Fast dev builds: lower optimization to speed up compilation.
+# Use `cargo build --profile dev-fast` for quicker iterations.
+[profile.dev-fast]
+inherits = "dev"
+opt-level = 0
+debug = 0
+
+# Release profile: smaller binary, link-time optimization.
+[profile.release]
+opt-level = "z"
+lto = true
+
+# Optional: use a faster linker (mold or lld) to reduce link time.
+# Uncomment one of the following depending on what is installed:
+# [target.'cfg(target_arch = "wasm32-unknown-unknown")'.linker]
+# linker = "rust-lld"
+# [target.'cfg(target_arch = "wasm32-unknown-unknown")'.linker]
+# linker = "clang"
+# rustflags = ["-Clink-arg=-fuse-ld=mold"]
+
+# Optional: use sccache for compile caching across dev server restarts.
+# Set in ~/.cargo/config.toml:
+# [build]
+# rustc-wrapper = "sccache"
 "##)),
         ("solarix.toml", r##"[app]
 source = "src/app.rs"
@@ -1582,6 +1609,9 @@ open = false
 reload = true
 hmr = true
 debounce_ms = 150
+
+# Set ssr = false for client-only apps (no SSR binary, faster dev startup).
+# When false, `cargo solarix dev` skips compiling the native SSR binary.
 
 [build]
 mode = "ssr"
@@ -1911,13 +1941,15 @@ fn build_generation_inner(
         .map(|(path, map)| (path.as_str(), map.as_slice()))
         .collect();
 
-    run_cargo_build(
-        root,
-        &["build", "--bin", "solarix-ssr"],
-        "SSR Cargo build",
-        &ssr_map_refs,
-        generation,
-    )?;
+    if config.ssr {
+        run_cargo_build(
+            root,
+            &["build", "--bin", "solarix-ssr"],
+            "SSR Cargo build",
+            &ssr_map_refs,
+            generation,
+        )?;
+    }
 
     ensure_wasm_target(generation)?;
     run_cargo_build(
