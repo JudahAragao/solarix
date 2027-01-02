@@ -69,25 +69,25 @@ jobs:
         run: |
           cargo test --manifest-path examples/counter-ssr/Cargo.toml
           cargo test --manifest-path examples/ssr-axum/Cargo.toml --workspace
-      - name: v0.3.0 host E2E gate
+      - name: v0.4.0 host E2E gate
         timeout-minutes: 30
-        run: scripts/verify-v030-e2e.sh
-      - name: v0.3.0 browser HMR and fallback gate
-        timeout-minutes: 30
-        env:
-          CHROMEDRIVER: /usr/bin/chromedriver
-        run: scripts/verify-v030-browser-e2e.sh
-      - name: v0.3.0 production exclusion gate
-        timeout-minutes: 30
-        run: scripts/verify-v030-production.sh
-      - name: v0.3.0 package/install gate
-        timeout-minutes: 30
-        run: scripts/verify-v030-release.sh
-      - name: v0.3.0 production build gate
+        run: scripts/verify-v040-e2e.sh
+      - name: v0.4.0 browser HMR and fallback gate
         timeout-minutes: 30
         env:
           CHROMEDRIVER: /usr/bin/chromedriver
-        run: scripts/verify-v030-build.sh
-      - name: v0.3.0 router gate
+        run: scripts/verify-v040-browser-e2e.sh
+      - name: v0.4.0 production exclusion gate
         timeout-minutes: 30
-        run: scripts/verify-v030-router.sh
+        run: scripts/verify-v040-production.sh
+      - name: v0.4.0 package/install gate
+        timeout-minutes: 30
+        run: scripts/verify-v040-release.sh
+      - name: v0.4.0 production build gate
+        timeout-minutes: 30
+        env:
+          CHROMEDRIVER: /usr/bin/chromedriver
+        run: scripts/verify-v040-build.sh
+      - name: v0.4.0 router gate
+        timeout-minutes: 30
+        run: scripts/verify-v040-router.sh
