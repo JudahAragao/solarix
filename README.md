@@ -63,15 +63,15 @@ markup workflow to `rsx!` in `.rs` files.
 - `crates/solarix-ssr` — native SSR rendering, escaping, markers, state collection, router.
 - `crates/solarix-macros` — the `rsx!` procedural macro.
 - `crates/solarix` — facade crate that re-exports the runtime and `rsx!`.
-- `crates/cargo-solarix` — host-only tooling: `solarix new`, `init`, `dev`, `build`.
+- `crates/cargo-solarix` — host-only tooling: `cargo solarix new`, `init`, `dev`, `build`.
 
 ## Development workflow
 
 ```sh
-solarix new my-app
+cargo solarix new my-app
 cd my-app
-cargo run                 # development server with SSR, WASM assets, watcher, HMR
-cargo run -- build        # production output in target/solarix/build/
+cargo solarix dev --port 3000   # development server with SSR, WASM assets, watcher, HMR
+cargo solarix build             # production output in target/solarix/build/
 ```
 
 The scaffold uses one package and one source tree. Client and SSR sources are

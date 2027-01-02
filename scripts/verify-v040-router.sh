@@ -256,7 +256,7 @@ cargo build --offline --bin solarix-dev >"$work_root/dev-build.log" 2>&1 || {
 
 # --- build (ssr mode) ---
 cargo run --offline -- build >"$work_root/build.log" 2>&1 || {
-    echo "solarix build failed:" >&2
+    echo "cargo solarix build failed:" >&2
     cat "$work_root/build.log" >&2
     exit 1
 }

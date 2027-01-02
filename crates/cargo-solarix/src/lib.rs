@@ -548,7 +548,7 @@ pub fn run_from_env() -> Result<(), DevError> {
         "new" => {
             let path =
                 PathBuf::from(args.next().ok_or_else(|| {
-                    DevError::Message("solarix new requires a directory".to_owned())
+                    DevError::Message("cargo solarix new requires a directory".to_owned())
                 })?);
             scaffold(&path, false)
         }
@@ -567,14 +567,14 @@ pub fn run_from_env() -> Result<(), DevError> {
             run_dev(&mut std::iter::once(option.to_owned()).chain(args))
         }
         other => Err(DevError::Message(format!(
-            "unknown command `{other}`; use `solarix new`, `solarix init`, `solarix dev` or `solarix build`"
+            "unknown command `{other}`; use `cargo solarix new`, `cargo solarix init`, `cargo solarix dev` or `cargo solarix build`"
         ))),
     }
 }
 
 fn print_help() {
     println!(
-        "solarix new <dir>\nsolarix init\nsolarix dev [--host HOST] [--port PORT] [--open] [--no-hmr]\nsolarix build"
+        "cargo solarix new <dir>\ncargo solarix init\ncargo solarix dev [--host HOST] [--port PORT] [--open] [--no-hmr]\ncargo solarix build"
     );
 }
 
@@ -736,7 +736,7 @@ fn run_build(args: &mut impl Iterator<Item = String>) -> Result<(), DevError> {
 fn run_build_in(root_path: &Path, args: &mut impl Iterator<Item = String>) -> Result<(), DevError> {
     if let Some(option) = args.next() {
         return Err(DevError::Message(format!(
-            "unknown build option `{option}`; `solarix build` takes no options — the mode is set in {CONFIG_FILE} under [build] mode"
+            "unknown build option `{option}`; `cargo solarix build` takes no options — the mode is set in {CONFIG_FILE} under [build] mode"
         )));
     }
     let root = root_path.to_path_buf();
@@ -759,7 +759,7 @@ fn run_build_in(root_path: &Path, args: &mut impl Iterator<Item = String>) -> Re
             phase: "build".into(),
             code: "E-BUILD-SHELL".into(),
             message: format!(
-                "cannot read index.html: {error}; `solarix new`/`solarix init` generates it, and existing applications must move their shell from public/index.html (see MIGRATION_GUIDE_v0.2.0.md)"
+                "cannot read index.html: {error}; `cargo solarix new`/`cargo solarix init` generates it, and existing applications must move their shell from public/index.html (see MIGRATION_GUIDE_v0.4.0.md)"
             ),
             file: Some("index.html".into()),
             line: None,
@@ -1011,7 +1011,7 @@ fn run_build_in(root_path: &Path, args: &mut impl Iterator<Item = String>) -> Re
         })?;
     }
 
-    println!("solarix build ({mode}) wrote {}", out.display());
+    println!("cargo solarix build ({mode}) wrote {}", out.display());
     if mode == BuildMode::Ssr {
         println!(
             "serve it with {}",
@@ -1173,7 +1173,7 @@ fn check_scaffold_version(root: &Path) -> Result<(), DevError> {
         if existing.trim() != SCAFFOLD_VERSION {
             return Err(stale_scaffold_error(
                 format!(
-                    "scaffold version mismatch: expected {SCAFFOLD_VERSION}, found {}; regenerate the scaffold with `solarix new`/`solarix init` or follow MIGRATION_GUIDE_v0.2.0.md.",
+                    "scaffold version mismatch: expected {SCAFFOLD_VERSION}, found {}; regenerate the scaffold with `cargo solarix new`/`cargo solarix init` or follow MIGRATION_GUIDE_v0.4.0.md.",
                     existing.trim()
                 ),
                 Some(".solarix/scaffold-version".to_owned()),
@@ -1205,7 +1205,7 @@ fn check_scaffold_current(root: &Path) -> Result<(), DevError> {
     let version_file = root.join(".solarix").join("scaffold-version");
     if !version_file.exists() {
         return Err(stale_scaffold_error(
-            "scaffold version marker .solarix/scaffold-version is missing; regenerate the scaffold with `solarix init` or follow MIGRATION_GUIDE_v0.2.0.md.".to_owned(),
+            "scaffold version marker .solarix/scaffold-version is missing; regenerate the scaffold with `cargo solarix init` or follow MIGRATION_GUIDE_v0.4.0.md.".to_owned(),
             Some(".solarix/scaffold-version".to_owned()),
         ));
     }
@@ -1222,7 +1222,7 @@ fn check_scaffold_current(root: &Path) -> Result<(), DevError> {
         if contents.contains(stale) {
             return Err(stale_scaffold_error(
                 format!(
-                    "{relative} still includes `{stale}` from an older scaffold; switch to `generated/client/mod.rs` / `generated/ssr/mod.rs` as described in MIGRATION_GUIDE_v0.2.0.md."
+                    "{relative} still includes `{stale}` from an older scaffold; switch to `generated/client/mod.rs` / `generated/ssr/mod.rs` as described in MIGRATION_GUIDE_v0.4.0.md."
                 ),
                 Some(relative.to_owned()),
             ));
@@ -1279,7 +1279,7 @@ fn apply_workspace_root_with(
 }
 
 /// Development-only shell material: overlay styles, the development state
-/// payload and the bootstrap client. `solarix dev` injects it into the head
+/// payload and the bootstrap client. `cargo solarix dev` injects it into the head
 /// at serve time, so the on-disk `index.html` never contains development code.
 const DEV_SHELL_BLOCK: &str = r##"    <style>
         #solarix-dev-overlay {
@@ -2495,7 +2495,7 @@ fn source_map_json(client: &CompileArtifact, ssr: &CompileArtifact) -> serde_jso
 /// Runs the generated native SSR entry point.
 ///
 /// `SOLARIX_SSR_RENDER=1` renders the requested path (or `/`) once to stdout,
-/// which is how `solarix build` prerenders static output. Otherwise the
+/// which is how `cargo solarix build` prerenders static output. Otherwise the
 /// process serves HTTP and renders the route matching each request path.
 /// During development the supervisor supplies the port, shell path and
 /// shutdown token and the server binds loopback; in production the port comes
@@ -2688,7 +2688,7 @@ fn is_route_path(path: &str) -> bool {
 }
 
 /// The build output directory next to the running production executable,
-/// present only when `solarix build` placed a shell there.
+/// present only when `cargo solarix build` placed a shell there.
 fn production_shell_root() -> Option<PathBuf> {
     let executable = std::env::current_exe().ok()?;
     let base = executable.parent()?;
@@ -2807,7 +2807,7 @@ fn inject_style_tags(shell: &str, styles: &[(String, String)]) -> String {
 /// Resolves the on-disk `index.html` into the production document shell.
 ///
 /// Development tokens are rejected because they only exist inside the block
-/// that `solarix dev` injects at serve time. In `ssr` mode the
+/// that `cargo solarix dev` injects at serve time. In `ssr` mode the
 /// `__SOLARIX_SSR_CONTENT__` token stays in place for the production SSR
 /// binary to replace per request; in `static` mode it is replaced with the
 /// prerendered document.
@@ -2835,7 +2835,7 @@ fn render_production_shell(
             phase: "build".into(),
             code: "E-BUILD-DEV-TOKEN".into(),
             message: format!(
-                "index.html contains development token(s): {}; development tokens are injected by `solarix dev` — remove the development block from index.html (see MIGRATION_GUIDE_v0.2.0.md)",
+                "index.html contains development token(s): {}; development tokens are injected by `cargo solarix dev` — remove the development block from index.html (see MIGRATION_GUIDE_v0.4.0.md)",
                 found.join(", ")
             ),
             file: Some("index.html".into()),
@@ -2943,7 +2943,7 @@ fn render_html(
             phase: "server".into(),
             code: "E-SHELL-READ".into(),
             message: format!(
-                "cannot read index.html: {error}; `solarix new`/`solarix init` generates it, and existing applications must move their shell from public/index.html (see MIGRATION_GUIDE_v0.2.0.md)"
+                "cannot read index.html: {error}; `cargo solarix new`/`cargo solarix init` generates it, and existing applications must move their shell from public/index.html (see MIGRATION_GUIDE_v0.4.0.md)"
             ),
             file: Some("index.html".into()),
             line: None,
@@ -5620,7 +5620,7 @@ mod tests {
         assert_eq!(diags[0].code, "E-SCAFFOLD-STALE");
         assert!(diags[0].message.contains("scaffold version mismatch"));
         assert!(diags[0].message.contains("0.1.0"));
-        assert!(diags[0].message.contains("0.2.0"));
+        assert!(diags[0].message.contains("0.4.0"));
 
         // Same version should succeed
         fs::write(
@@ -6481,14 +6481,14 @@ pub fn App() -> DomNode { rsx! { <div>Fixed</div> } }"#,
         assert!(
             matches!(err, DevError::Diagnostics(ref items) if items[0].code == "E-SCAFFOLD-STALE")
         );
-        assert!(err.to_string().contains("MIGRATION_GUIDE_v0.2.0.md"));
+        assert!(err.to_string().contains("MIGRATION_GUIDE_v0.4.0.md"));
 
         let mut args = std::iter::empty();
         let err = run_build_in(&root, &mut args).expect_err("build rejects stale include");
         assert!(
             matches!(err, DevError::Diagnostics(ref items) if items[0].code == "E-SCAFFOLD-STALE")
         );
-        assert!(err.to_string().contains("MIGRATION_GUIDE_v0.2.0.md"));
+        assert!(err.to_string().contains("MIGRATION_GUIDE_v0.4.0.md"));
 
         fs::write(&client, original).expect("restore client");
         fs::remove_file(root.join(".solarix/scaffold-version")).expect("remove marker");
