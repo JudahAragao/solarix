@@ -546,10 +546,9 @@ pub fn run_from_env() -> Result<(), DevError> {
     let command = args.next().unwrap_or_else(|| "dev".to_owned());
     match command.as_str() {
         "new" => {
-            let path =
-                PathBuf::from(args.next().ok_or_else(|| {
-                    DevError::Message("cargo solarix new requires a directory".to_owned())
-                })?);
+            let path = PathBuf::from(args.next().ok_or_else(|| {
+                DevError::Message("cargo solarix new requires a directory".to_owned())
+            })?);
             scaffold(&path, false)
         }
         "init" => scaffold(Path::new("."), true),
