@@ -2,7 +2,7 @@
 
 > **Status: pre-alpha.** Solarix is under active development. APIs, syntax, protocols, and behavior can change without notice. Do not use it in production.
 
-**Development contract:** v0.3.0 · **Targets:** WASM client + native Rust SSR · **Edition:** Rust 2024
+**Development contract:** v0.4.0 · **Targets:** WASM client + native Rust SSR · **Edition:** Rust 2024
 
 Solarix is a web UI library in Rust. Markup is written with the `rsx!` procedural
 macro inside ordinary `.rs` files. `rsx!` expands to ordinary Rust for two
@@ -38,7 +38,7 @@ Read in this order. MUST/MUST NOT are normative.
 | Document | Responsibility |
 |---|---|
 | `AGENTS.md` | Rules for agents and automated contributors |
-| `IMPLEMENTATION_CONTRACT_ADDENDUM.md` | Resolved contract decisions, including v0.3.0 |
+| `IMPLEMENTATION_CONTRACT_ADDENDUM.md` | Resolved contract decisions, including v0.4.0 |
 | `COMPILER_SPEC.md` | `rsx!` macro, parser, diagnostics, client/SSR code generation |
 | `COMPONENT_MODEL_SPEC.md` | Components, props, moves, ownership, `Children`, `SpreadProps`, context, store |
 | `REACTIVITY_SPEC.md` | Signals, effects, dependencies, borrow-safe notification |
@@ -53,7 +53,7 @@ Read in this order. MUST/MUST NOT are normative.
 
 The generated reader copy is `SOLARIX_ALL_SPECS.md`.
 
-`MIGRATION_GUIDE_v0.3.0.md` explains how to move from the previous file-based
+`MIGRATION_GUIDE_v0.4.0.md` explains how to move from the previous file-based
 markup workflow to `rsx!` in `.rs` files.
 
 ## Packages
@@ -63,15 +63,15 @@ markup workflow to `rsx!` in `.rs` files.
 - `crates/solarix-ssr` — native SSR rendering, escaping, markers, state collection, router.
 - `crates/solarix-macros` — the `rsx!` procedural macro.
 - `crates/solarix` — facade crate that re-exports the runtime and `rsx!`.
-- `crates/solarix-cli` — host-only tooling: `solarix new`, `init`, `dev`, `build`.
+- `crates/cargo-solarix` — host-only tooling: `cargo solarix new`, `init`, `dev`, `build`.
 
 ## Development workflow
 
 ```sh
-solarix new my-app
+cargo solarix new my-app
 cd my-app
-cargo run                 # development server with SSR, WASM assets, watcher, HMR
-cargo run -- build        # production output in target/solarix/build/
+cargo solarix dev --port 3000   # development server with SSR, WASM assets, watcher, HMR
+cargo solarix build             # production output in target/solarix/build/
 ```
 
 The scaffold uses one package and one source tree. Client and SSR sources are

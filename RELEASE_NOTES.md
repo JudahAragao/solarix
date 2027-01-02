@@ -41,7 +41,7 @@ must also run `.github/workflows/ci.yml` successfully on the remote CI service.
 
 The `feature/v0.2.0-dev-server` branch defines the next development workflow
 in `DEV_SERVER_SPEC.md`. Its implementation is not part of the v0.1.0 release.
-The target workflow adds exactly one host-only package, `solarix-cli`, and a
+The target workflow adds exactly one host-only package, `cargo-solarix`, and a
 one-package scaffold with `solarix new` followed by `cargo run`. It includes
 automatic `.rsx`/Rust/WASM builds, native SSR, a health-checked SSR child,
 local HTTP serving, file watching, structured diagnostics with a browser

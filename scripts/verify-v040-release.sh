@@ -2,17 +2,17 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-work_root="$(mktemp -d "${TMPDIR:-/tmp}/solarix-v030-release.XXXXXX")"
+work_root="$(mktemp -d "${TMPDIR:-/tmp}/solarix-v040-release.XXXXXX")"
 cleanup() {
     rm -rf "$work_root"
 }
 trap cleanup EXIT INT TERM
 
-version="0.3.0"
+version="0.4.0"
 
-cargo install --offline --locked --path "$repo_root/crates/solarix-cli" --root "$work_root/install"
+cargo install --offline --locked --path "$repo_root/crates/cargo-solarix" --root "$work_root/install"
 installed_version="$("$work_root/install/bin/solarix" --version)"
-if [[ "$installed_version" != "solarix-cli $version" ]]; then
+if [[ "$installed_version" != "cargo-solarix $version" ]]; then
     echo "unexpected installed version: $installed_version" >&2
     exit 1
 fi
@@ -32,27 +32,27 @@ test -f "$work_root/init-app/index.html"
 test -f "$work_root/init-app/src/app.rs"
 
 # Package validation for all six packages.
-for package in solarix-reactivity solarix-ssr solarix-macros solarix-dom solarix solarix-cli; do
+for package in solarix-reactivity solarix-ssr solarix-macros solarix-dom solarix cargo-solarix; do
     cargo package --list --locked --allow-dirty --package "$package" >/dev/null
 done
 
 # Publication rehearsal for every package whose workspace dependencies already
 # exist on crates.io: cargo packages, builds and checks the registry index for
-# each. The dependent packages (solarix-macros, solarix-dom, solarix, solarix-cli)
-# require the `0.3.0` workspace versions on crates.io, so they join this dry-run
+# each. The dependent packages (solarix-macros, solarix-dom, solarix, cargo-solarix)
+# require the `0.4.0` workspace versions on crates.io, so they join this dry-run
 # loop after the first real publish of the base packages.
 for package in solarix-reactivity solarix-ssr; do
     cargo publish --dry-run --locked --allow-dirty --package "$package"
 done
 
-# Dependent packages need the 0.3.0 base versions on crates.io. Rehearse them
+# Dependent packages need the 0.4.0 base versions on crates.io. Rehearse them
 # when that is true; otherwise report that the step is pending publication.
-for package in solarix-macros solarix-dom solarix solarix-cli; do
+for package in solarix-macros solarix-dom solarix cargo-solarix; do
     if cargo publish --dry-run --locked --allow-dirty --package "$package" >/dev/null 2>&1; then
         echo "publish dry-run passed for $package"
     else
-        echo "publish dry-run for $package waits for 0.3.0 workspace dependencies on crates.io"
+        echo "publish dry-run for $package waits for 0.4.0 workspace dependencies on crates.io"
     fi
 done
 
-echo "solarix v0.3.0 package/install gate passed"
+echo "solarix v0.4.0 package/install gate passed"

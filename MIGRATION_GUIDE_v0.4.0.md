@@ -1,6 +1,6 @@
-# Migration Guide v0.2.0 → v0.3.0
+# Migration Guide v0.2.0 → v0.4.0
 
-v0.3.0 replaces the `.rsx` file compiler (`solarix-c`) with the `rsx!`
+v0.4.0 replaces the `.rsx` file compiler (`solarix-c`) with the `rsx!`
 procedural macro. The runtime contract from v0.1.0/v0.2.0 is unchanged.
 
 ## 1. Rename `.rsx` files to `.rs`
@@ -48,7 +48,7 @@ which the macro rewrites recursively.
 
 ## 3. Remove build-script compilation
 
-The `solarix-compiler` crate and `solarix-c` binary are removed in v0.3.0.
+The `solarix-compiler` crate and `solarix-c` binary are removed in v0.4.0.
 Delete `solarix-compiler` from `[build-dependencies]` and remove the build
 scripts that ran `compile`/`compile_artifact`. `rustc` expands `rsx!` directly.
 
@@ -96,7 +96,7 @@ let value = theme.provide(String::from("dark"), || useContext(&theme));
 
 ## 7. Scaffold
 
-Run `solarix init` to regenerate a v0.3.0 scaffold with `src/app.rs` using
+Run `solarix init` to regenerate a v0.4.0 scaffold with `src/app.rs` using
 `rsx!`.
 
 
@@ -126,11 +126,11 @@ needed. The watcher still observes `.css` files and triggers a reload.
 
 ## Scripts and release gates
 
-The `scripts/verify-v030-*.sh` scripts replace the v0.2.0 `.rsx` scripts:
+The `scripts/verify-v040-*.sh` scripts replace the v0.2.0 `.rsx` scripts:
 
-- `verify-v030-e2e.sh` — host CLI/HTTP/WebSocket workflow.
-- `verify-v030-browser-e2e.sh` — real browser mount, hydration, HMR.
-- `verify-v030-production.sh` — production dependency and asset exclusion.
-- `verify-v030-release.sh` — package/install/release rehearsal.
-- `verify-v030-build.sh` — `solarix build` and static prerender.
-- `verify-v030-router.sh` — router, SSR, hydration, navigation.
+- `verify-v040-e2e.sh` — host CLI/HTTP/WebSocket workflow.
+- `verify-v040-browser-e2e.sh` — real browser mount, hydration, HMR.
+- `verify-v040-production.sh` — production dependency and asset exclusion.
+- `verify-v040-release.sh` — package/install/release rehearsal.
+- `verify-v040-build.sh` — `solarix build` and static prerender.
+- `verify-v040-router.sh` — router, SSR, hydration, navigation.

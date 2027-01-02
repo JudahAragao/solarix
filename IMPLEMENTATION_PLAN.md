@@ -721,12 +721,12 @@ The exact sharing strategy must avoid compiling a WASM-only `DomNode` component 
 ### 11.4 v0.2.0 development workflow
 
 The v0.2.0 development workflow is specified in `DEV_SERVER_SPEC.md` and is
-implemented as one new host-only package, `solarix-cli`, around the existing
+implemented as one new host-only package, `cargo-solarix`, around the existing
 compiler and runtimes. No watcher, overlay, server, or protocol crates are
 created. The required consumer path is:
 
 ```text
-cargo install solarix-cli
+cargo install cargo-solarix
         ↓
 solarix new app
         ↓
@@ -744,7 +744,7 @@ The workflow must provide:
 
 - `solarix new` and `solarix init` scaffolding;
 - `cargo run` startup as the only canonical post-scaffold development command;
-- exactly one new package, `solarix-cli`;
+- exactly one new package, `cargo-solarix`;
 - automatic compilation of client and SSR outputs from one source generation;
 - an internal health-checked SSR child behind a public supervisor port;
 - automatic WASM and `wasm-bindgen` browser asset generation;
@@ -858,7 +858,7 @@ unit-test internal modules. It must verify:
 | M2 — Compiler | parser, validator, CLI, client/SSR codegen | Snapshot suite passes for all v0.1.0 syntax; unsupported syntax produces diagnostics |
 | M3 — SSR and hydration | `solarix-ssr`, state collector, marker protocol, Axum example | Server HTML hydrates existing nodes without duplication; event interaction works |
 | M4 — Examples and release | examples, docs, CI, crate metadata | All quality gates pass; docs and examples match this contract; tag `v0.1.0` |
-| M5 — Development workflow | `solarix-cli`, scaffold, watcher, assets, diagnostics, reload and root HMR | `DEV_SERVER_SPEC.md` and scaffold E2E tests pass; `cargo run` serves a working browser app and failed builds preserve the last known-good generation |
+| M5 — Development workflow | `cargo-solarix`, scaffold, watcher, assets, diagnostics, reload and root HMR | `DEV_SERVER_SPEC.md` and scaffold E2E tests pass; `cargo run` serves a working browser app and failed builds preserve the last known-good generation |
 
 Dates are intentionally omitted. Milestones are complete only when their exit criteria pass, not when a calendar estimate expires.
 
@@ -884,7 +884,7 @@ Dates are intentionally omitted. Milestones are complete only when their exit cr
 
 ## 15. v0.2.0 development checklist
 
-- [x] Exactly one new package, `solarix-cli`, contains all host development tooling.
+- [x] Exactly one new package, `cargo-solarix`, contains all host development tooling.
 - [x] `solarix new` creates a one-package consumer scaffold.
 - [x] `solarix init` initializes an existing consumer application.
 - [x] Development server starts from the consumer application with `cargo run`.

@@ -1,4 +1,4 @@
-> Historical planning document. The v0.3.0 contract replaces `.rsx` files and `solarix-c` with the `rsx!` macro in `.rs` files. See `MIGRATION_GUIDE_v0.3.0.md` and `AGENTS.md` for the current rules.
+> Historical planning document. The v0.3.0 contract replaces `.rsx` files and `solarix-c` with the `rsx!` macro in `.rs` files. See `MIGRATION_GUIDE_v0.4.0.md` and `AGENTS.md` for the current rules.
 
 # Solarix — Implementation Decisions Questionnaire
 
@@ -455,13 +455,13 @@ effects, or a partially hydrated root.
 
 ### 9.7 How many new packages are introduced?
 
-**Decision:** Exactly one: `solarix-cli`. It contains the host-only CLI,
+**Decision:** Exactly one: `cargo-solarix`. It contains the host-only CLI,
 scaffold, supervisor, watcher, server, protocol, diagnostics, reload, and HMR
 modules. The five existing packages are not split further.
 
 ### 9.8 How are client and SSR processes served?
 
-**Decision:** `solarix-cli` owns the public loopback port. The generated native
+**Decision:** `cargo-solarix` owns the public loopback port. The generated native
 SSR application runs as a health-checked child on an internal port. The
 supervisor swaps the active child after a successful build and then terminates
 the old child.
@@ -489,7 +489,7 @@ is rendered as text, never raw HTML.
 ### 9.12 Which version is released together?
 
 **Decision:** `solarix`, `solarix-reactivity`, `solarix-dom`, `solarix-ssr`,
-`solarix-compiler`, and `solarix-cli` use synchronized
+`solarix-compiler`, and `cargo-solarix` use synchronized
 `0.2.0` versions to prevent compiler/runtime incompatibility.
 
 ### 9.13 What are the finalized operational semantics?

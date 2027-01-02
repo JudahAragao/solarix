@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-work_root="$(mktemp -d "${TMPDIR:-/tmp}/solarix-v030-build.XXXXXX")"
+work_root="$(mktemp -d "${TMPDIR:-/tmp}/solarix-v040-build.XXXXXX")"
 app_root="$work_root/app"
 ssr_port="${SOLARIX_BUILD_PORT:-39131}"
 static_port="${SOLARIX_BUILD_STATIC_PORT:-39132}"
@@ -28,7 +28,7 @@ if [[ -z "$driver" ]]; then
     exit 1
 fi
 
-cargo build --offline -p solarix-cli
+cargo build --offline -p cargo-solarix
 "$driver" --version
 SOLARIX_WORKSPACE_ROOT="$repo_root" "$repo_root/target/debug/solarix" new "$app_root"
 
@@ -83,7 +83,7 @@ test -x "$build/solarix-ssr"
 assert_no_dev_material() {
     # The production client validates the optional SSR state script whose id is
     # __SOLARIX_STATE__, so the forbidden development payload is the lowercase
-    # __solarix-state script injected by solarix dev, not that production id.
+    # __solarix-state script injected by cargo solarix dev, not that production id.
     if grep -rlE 'solarix-dev/v1|__SOLARIX_HMR__|__SOLARIX_RELOAD__|__SOLARIX_GENERATION__|__solarix-state|solarix-dev-overlay|__solarix/manifest|__solarix/ws|new WebSocket' "$build"; then
         echo "development material leaked into the build output" >&2
         exit 1
@@ -269,4 +269,4 @@ finally:
     request("DELETE", f"/session/{session_id}")
 PY
 
-echo "solarix v0.3.0 build gate passed"
+echo "solarix v0.4.0 build gate passed"

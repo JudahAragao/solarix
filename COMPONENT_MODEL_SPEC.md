@@ -79,7 +79,7 @@ Client components return WASM-only `DomNode`; SSR components return the native S
 
 Moved prop reused; prop expression evaluated twice; children supplied without field; children consumed twice; invalid borrowed temporary; wrong target node type; unknown/missing fields.
 
-## 8. v0.3.0 additions
+## 8. v0.4.0 additions
 
 - **`rsx!` authoring**: markup is written as `rsx! { ... }` inside `.rs` files.
 - **`SpreadProps`**: opt-in trait in `solarix::props`:

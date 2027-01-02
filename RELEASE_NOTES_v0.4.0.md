@@ -1,4 +1,4 @@
-# Solarix v0.3.0
+# Solarix v0.4.0
 
 ## Highlights
 
@@ -17,10 +17,14 @@
 - **CLI and scaffold**: `solarix new`/`init` generate `src/app.rs` with `rsx!`,
   watcher tracks `.rs`/.css, tree pass mirrors `.rs` without transpiling, and
   `solarix build` produces `ssr` or `static` output.
+- **`cargo-solarix` binary**: the `cargo-solarix` crate now also builds a
+  `cargo-solarix` binary, enabling `cargo solarix new`, `cargo solarix dev`,
+  `cargo solarix build`, and `cargo solarix init` — matching the `cargo-dioxus`,
+  `cargo-sycamore`, and `cargo-yew` convention.
 - **Router preserved**: `<Router>`, `<Route>`, `<Link>`, `use_params`,
   `use_query`, and `navigate` work inside `rsx!` on both targets.
 - **Examples migrated** to `.rs` with `rsx!`.
-- **Scripts renamed** from `verify-v020-*` to `verify-v030-*` and updated for
+- **Scripts renamed** from `verify-v020-*` to `verify-v040-*` and updated for
   `rsx!`.
 - **Legacy crate removed**: `solarix-compiler` is no longer part of the
   workspace or release package set.

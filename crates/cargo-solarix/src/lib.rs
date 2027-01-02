@@ -546,17 +546,16 @@ pub fn run_from_env() -> Result<(), DevError> {
     let command = args.next().unwrap_or_else(|| "dev".to_owned());
     match command.as_str() {
         "new" => {
-            let path =
-                PathBuf::from(args.next().ok_or_else(|| {
-                    DevError::Message("solarix new requires a directory".to_owned())
-                })?);
+            let path = PathBuf::from(args.next().ok_or_else(|| {
+                DevError::Message("cargo solarix new requires a directory".to_owned())
+            })?);
             scaffold(&path, false)
         }
         "init" => scaffold(Path::new("."), true),
         "dev" => run_dev(&mut args),
         "build" => run_build(&mut args),
         "--version" | "-V" => {
-            println!("solarix-cli {}", env!("CARGO_PKG_VERSION"));
+            println!("cargo-solarix {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         "--help" | "-h" => {
@@ -567,14 +566,14 @@ pub fn run_from_env() -> Result<(), DevError> {
             run_dev(&mut std::iter::once(option.to_owned()).chain(args))
         }
         other => Err(DevError::Message(format!(
-            "unknown command `{other}`; use `solarix new`, `solarix init`, `solarix dev` or `solarix build`"
+            "unknown command `{other}`; use `cargo solarix new`, `cargo solarix init`, `cargo solarix dev` or `cargo solarix build`"
         ))),
     }
 }
 
 fn print_help() {
     println!(
-        "solarix new <dir>\nsolarix init\nsolarix dev [--host HOST] [--port PORT] [--open] [--no-hmr]\nsolarix build"
+        "cargo solarix new <dir>\ncargo solarix init\ncargo solarix dev [--host HOST] [--port PORT] [--open] [--no-hmr]\ncargo solarix build"
     );
 }
 
@@ -736,7 +735,7 @@ fn run_build(args: &mut impl Iterator<Item = String>) -> Result<(), DevError> {
 fn run_build_in(root_path: &Path, args: &mut impl Iterator<Item = String>) -> Result<(), DevError> {
     if let Some(option) = args.next() {
         return Err(DevError::Message(format!(
-            "unknown build option `{option}`; `solarix build` takes no options — the mode is set in {CONFIG_FILE} under [build] mode"
+            "unknown build option `{option}`; `cargo solarix build` takes no options — the mode is set in {CONFIG_FILE} under [build] mode"
         )));
     }
     let root = root_path.to_path_buf();
@@ -759,7 +758,7 @@ fn run_build_in(root_path: &Path, args: &mut impl Iterator<Item = String>) -> Re
             phase: "build".into(),
             code: "E-BUILD-SHELL".into(),
             message: format!(
-                "cannot read index.html: {error}; `solarix new`/`solarix init` generates it, and existing applications must move their shell from public/index.html (see MIGRATION_GUIDE_v0.2.0.md)"
+                "cannot read index.html: {error}; `cargo solarix new`/`cargo solarix init` generates it, and existing applications must move their shell from public/index.html (see MIGRATION_GUIDE_v0.4.0.md)"
             ),
             file: Some("index.html".into()),
             line: None,
@@ -892,13 +891,15 @@ fn run_build_in(root_path: &Path, args: &mut impl Iterator<Item = String>) -> Re
         .map(|(path, map)| (path.as_ref(), *map))
         .collect();
 
-    run_cargo_build(
-        &root,
-        &["build", "--release", "--bin", "solarix-ssr"],
-        "SSR release build",
-        &ssr_map_refs,
-        0,
-    )?;
+    if config.ssr {
+        run_cargo_build(
+            &root,
+            &["build", "--release", "--bin", "solarix-ssr"],
+            "SSR release build",
+            &ssr_map_refs,
+            0,
+        )?;
+    }
     ensure_wasm_target(0)?;
     run_cargo_build(
         &root,
@@ -1011,7 +1012,7 @@ fn run_build_in(root_path: &Path, args: &mut impl Iterator<Item = String>) -> Re
         })?;
     }
 
-    println!("solarix build ({mode}) wrote {}", out.display());
+    println!("cargo solarix build ({mode}) wrote {}", out.display());
     if mode == BuildMode::Ssr {
         println!(
             "serve it with {}",
@@ -1173,7 +1174,7 @@ fn check_scaffold_version(root: &Path) -> Result<(), DevError> {
         if existing.trim() != SCAFFOLD_VERSION {
             return Err(stale_scaffold_error(
                 format!(
-                    "scaffold version mismatch: expected {SCAFFOLD_VERSION}, found {}; regenerate the scaffold with `solarix new`/`solarix init` or follow MIGRATION_GUIDE_v0.2.0.md.",
+                    "scaffold version mismatch: expected {SCAFFOLD_VERSION}, found {}; regenerate the scaffold with `cargo solarix new`/`cargo solarix init` or follow MIGRATION_GUIDE_v0.4.0.md.",
                     existing.trim()
                 ),
                 Some(".solarix/scaffold-version".to_owned()),
@@ -1200,12 +1201,12 @@ fn stale_scaffold_error(message: String, file: Option<String>) -> DevError {
 }
 
 /// Checks that the application was scaffolded by this CLI version and that
-/// its include! paths point at the v0.2.0 generated layout.
+/// its include! paths point at the v0.4.0 generated layout.
 fn check_scaffold_current(root: &Path) -> Result<(), DevError> {
     let version_file = root.join(".solarix").join("scaffold-version");
     if !version_file.exists() {
         return Err(stale_scaffold_error(
-            "scaffold version marker .solarix/scaffold-version is missing; regenerate the scaffold with `solarix init` or follow MIGRATION_GUIDE_v0.2.0.md.".to_owned(),
+            "scaffold version marker .solarix/scaffold-version is missing; regenerate the scaffold with `cargo solarix init` or follow MIGRATION_GUIDE_v0.4.0.md.".to_owned(),
             Some(".solarix/scaffold-version".to_owned()),
         ));
     }
@@ -1222,7 +1223,7 @@ fn check_scaffold_current(root: &Path) -> Result<(), DevError> {
         if contents.contains(stale) {
             return Err(stale_scaffold_error(
                 format!(
-                    "{relative} still includes `{stale}` from an older scaffold; switch to `generated/client/mod.rs` / `generated/ssr/mod.rs` as described in MIGRATION_GUIDE_v0.2.0.md."
+                    "{relative} still includes `{stale}` from an older scaffold; switch to `generated/client/mod.rs` / `generated/ssr/mod.rs` as described in MIGRATION_GUIDE_v0.4.0.md."
                 ),
                 Some(relative.to_owned()),
             ));
@@ -1252,14 +1253,14 @@ fn apply_workspace_root_with(
                 return (relative, content);
             }
             let version = env!("CARGO_PKG_VERSION");
-            let cli = workspace.join("crates/solarix-cli").display().to_string();
+            let cli = workspace.join("crates/cargo-solarix").display().to_string();
             let solarix = workspace.join("crates/solarix").display().to_string();
             let solarix_dom = workspace.join("crates/solarix-dom").display().to_string();
             let solarix_ssr = workspace.join("crates/solarix-ssr").display().to_string();
             let manifest = content
                 .replace(
-                    &format!("solarix-cli = \"{version}\""),
-                    &format!("solarix-cli = {{ path = \"{cli}\" }}"),
+                    &format!("cargo-solarix = \"{version}\""),
+                    &format!("cargo-solarix = {{ path = \"{cli}\" }}"),
                 )
                 .replace(
                     &format!("solarix-dom = {{ version = \"{version}\" }}"),
@@ -1279,7 +1280,7 @@ fn apply_workspace_root_with(
 }
 
 /// Development-only shell material: overlay styles, the development state
-/// payload and the bootstrap client. `solarix dev` injects it into the head
+/// payload and the bootstrap client. `cargo solarix dev` injects it into the head
 /// at serve time, so the on-disk `index.html` never contains development code.
 const DEV_SHELL_BLOCK: &str = r##"    <style>
         #solarix-dev-overlay {
@@ -1561,7 +1562,7 @@ web-sys = {{ version = "0.3", features = ["AddEventListenerOptions", "Attr", "Do
 wasm-bindgen = "=0.2.131"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-solarix-cli = "{version}"
+cargo-solarix = "{version}"
 solarix = "{version}"
 solarix-ssr = "{version}"
 
@@ -1570,6 +1571,31 @@ solarix-ssr = "{version}"
 # static scaffold.
 [lints.cargo]
 unused_dependencies = "allow"
+
+# Fast dev builds: lower optimization to speed up compilation.
+# Use `cargo build --profile dev-fast` for quicker iterations.
+[profile.dev-fast]
+inherits = "dev"
+opt-level = 0
+debug = 0
+
+# Release profile: smaller binary, link-time optimization.
+[profile.release]
+opt-level = "z"
+lto = true
+
+# Optional: use a faster linker (mold or lld) to reduce link time.
+# Uncomment one of the following depending on what is installed:
+# [target.'cfg(target_arch = "wasm32-unknown-unknown")'.linker]
+# linker = "rust-lld"
+# [target.'cfg(target_arch = "wasm32-unknown-unknown")'.linker]
+# linker = "clang"
+# rustflags = ["-Clink-arg=-fuse-ld=mold"]
+
+# Optional: use sccache for compile caching across dev server restarts.
+# Set in ~/.cargo/config.toml:
+# [build]
+# rustc-wrapper = "sccache"
 "##)),
         ("solarix.toml", r##"[app]
 source = "src/app.rs"
@@ -1583,6 +1609,9 @@ open = false
 reload = true
 hmr = true
 debounce_ms = 150
+
+# Set ssr = false for client-only apps (no SSR binary, faster dev startup).
+# When false, `cargo solarix dev` skips compiling the native SSR binary.
 
 [build]
 mode = "ssr"
@@ -1605,7 +1634,7 @@ mode = "ssr"
         ("public/favicon.svg", r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#ffd7df"/><circle cx="16" cy="16" r="10" fill="#210f14"/></svg>
 "##
         .to_owned()),
-        ("src/main.rs", "fn main() -> Result<(), solarix_cli::DevError> { solarix_cli::run_from_env() }\n".to_owned()),
+        ("src/main.rs", "fn main() -> Result<(), cargo_solarix::DevError> { cargo_solarix::run_from_env() }\n".to_owned()),
         ("src/lib.rs", "#[cfg(target_arch = \"wasm32\")]\nmod client;\n#[cfg(target_arch = \"wasm32\")]\npub use client::{dispose, hydrate, mount, unmount};\n#[cfg(not(target_arch = \"wasm32\"))]\npub mod server;\n".to_owned()),
         ("src/app.rs", r##"#[cfg(target_arch = "wasm32")]
 use solarix_dom::DomNode;
@@ -1733,7 +1762,7 @@ pub fn unmount() -> Result<(), JsValue> {
 }
 "##
         .to_owned()),
-        ("src/server.rs", "pub fn serve_route(render: fn(&str) -> String) -> Result<(), solarix_cli::DevError> {\n    solarix_cli::run_ssr_server(render)\n}\n".to_owned()),
+        ("src/server.rs", "pub fn serve_route(render: fn(&str) -> String) -> Result<(), cargo_solarix::DevError> {\n    cargo_solarix::run_ssr_server(render)\n}\n".to_owned()),
         (
             "src/bin/solarix-ssr.rs",
             format!(
@@ -1912,13 +1941,15 @@ fn build_generation_inner(
         .map(|(path, map)| (path.as_str(), map.as_slice()))
         .collect();
 
-    run_cargo_build(
-        root,
-        &["build", "--bin", "solarix-ssr"],
-        "SSR Cargo build",
-        &ssr_map_refs,
-        generation,
-    )?;
+    if config.ssr {
+        run_cargo_build(
+            root,
+            &["build", "--bin", "solarix-ssr"],
+            "SSR Cargo build",
+            &ssr_map_refs,
+            generation,
+        )?;
+    }
 
     ensure_wasm_target(generation)?;
     run_cargo_build(
@@ -2495,7 +2526,7 @@ fn source_map_json(client: &CompileArtifact, ssr: &CompileArtifact) -> serde_jso
 /// Runs the generated native SSR entry point.
 ///
 /// `SOLARIX_SSR_RENDER=1` renders the requested path (or `/`) once to stdout,
-/// which is how `solarix build` prerenders static output. Otherwise the
+/// which is how `cargo solarix build` prerenders static output. Otherwise the
 /// process serves HTTP and renders the route matching each request path.
 /// During development the supervisor supplies the port, shell path and
 /// shutdown token and the server binds loopback; in production the port comes
@@ -2688,7 +2719,7 @@ fn is_route_path(path: &str) -> bool {
 }
 
 /// The build output directory next to the running production executable,
-/// present only when `solarix build` placed a shell there.
+/// present only when `cargo solarix build` placed a shell there.
 fn production_shell_root() -> Option<PathBuf> {
     let executable = std::env::current_exe().ok()?;
     let base = executable.parent()?;
@@ -2807,7 +2838,7 @@ fn inject_style_tags(shell: &str, styles: &[(String, String)]) -> String {
 /// Resolves the on-disk `index.html` into the production document shell.
 ///
 /// Development tokens are rejected because they only exist inside the block
-/// that `solarix dev` injects at serve time. In `ssr` mode the
+/// that `cargo solarix dev` injects at serve time. In `ssr` mode the
 /// `__SOLARIX_SSR_CONTENT__` token stays in place for the production SSR
 /// binary to replace per request; in `static` mode it is replaced with the
 /// prerendered document.
@@ -2835,7 +2866,7 @@ fn render_production_shell(
             phase: "build".into(),
             code: "E-BUILD-DEV-TOKEN".into(),
             message: format!(
-                "index.html contains development token(s): {}; development tokens are injected by `solarix dev` — remove the development block from index.html (see MIGRATION_GUIDE_v0.2.0.md)",
+                "index.html contains development token(s): {}; development tokens are injected by `cargo solarix dev` — remove the development block from index.html (see MIGRATION_GUIDE_v0.4.0.md)",
                 found.join(", ")
             ),
             file: Some("index.html".into()),
@@ -2943,7 +2974,7 @@ fn render_html(
             phase: "server".into(),
             code: "E-SHELL-READ".into(),
             message: format!(
-                "cannot read index.html: {error}; `solarix new`/`solarix init` generates it, and existing applications must move their shell from public/index.html (see MIGRATION_GUIDE_v0.2.0.md)"
+                "cannot read index.html: {error}; `cargo solarix new`/`cargo solarix init` generates it, and existing applications must move their shell from public/index.html (see MIGRATION_GUIDE_v0.4.0.md)"
             ),
             file: Some("index.html".into()),
             line: None,
@@ -4436,7 +4467,7 @@ mod tests {
     pub(crate) fn temp_dir(label: &str) -> PathBuf {
         let id = TEMP_COUNTER.fetch_add(1, TestOrdering::SeqCst);
         let path =
-            std::env::temp_dir().join(format!("solarix-cli-{label}-{}-{id}", std::process::id()));
+            std::env::temp_dir().join(format!("cargo-solarix-{label}-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("temp dir");
         path
@@ -5620,7 +5651,7 @@ mod tests {
         assert_eq!(diags[0].code, "E-SCAFFOLD-STALE");
         assert!(diags[0].message.contains("scaffold version mismatch"));
         assert!(diags[0].message.contains("0.1.0"));
-        assert!(diags[0].message.contains("0.2.0"));
+        assert!(diags[0].message.contains("0.4.0"));
 
         // Same version should succeed
         fs::write(
@@ -5708,7 +5739,7 @@ mod tests {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-compile_tree_modules-{}-{id}",
+            "cargo-solarix-compile_tree_modules-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
@@ -5785,7 +5816,7 @@ pub fn Menu() -> DomNode {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-compile_tree_styles-{}-{id}",
+            "cargo-solarix-compile_tree_styles-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
@@ -5832,7 +5863,7 @@ pub fn Menu() -> DomNode {
 
         let tree = compile_tree(&root, &config, 1).expect("compile tree");
 
-        // CSS directives were removed in v0.3.0; styles stay empty and the
+        // CSS directives were removed in v0.4.0; styles stay empty and the
         // authored .rs sources are mirrored verbatim.
         assert!(tree.styles.is_empty());
         assert_eq!(tree.units.len(), 3);
@@ -5841,7 +5872,7 @@ pub fn Menu() -> DomNode {
         static COUNTER2: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id2 = COUNTER2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root2 = std::env::temp_dir().join(format!(
-            "solarix-cli-compile_tree_styles_dedup-{}-{id2}",
+            "cargo-solarix-compile_tree_styles_dedup-{}-{id2}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root2);
@@ -5887,7 +5918,7 @@ pub fn Menu() -> DomNode {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-compile_tree_styles_rs-{}-{id}",
+            "cargo-solarix-compile_tree_styles_rs-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
@@ -5926,7 +5957,7 @@ pub fn App() -> DomNode {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-compile_tree_missing-{}-{id}",
+            "cargo-solarix-compile_tree_missing-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
@@ -5962,7 +5993,7 @@ pub fn App() -> DomNode {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-compile_tree_dir_form-{}-{id}",
+            "cargo-solarix-compile_tree_dir_form-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
@@ -6011,7 +6042,7 @@ pub fn App() -> DomNode {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-compile_tree_deterministic-{}-{id}",
+            "cargo-solarix-compile_tree_deterministic-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
@@ -6066,7 +6097,7 @@ pub fn App() -> DomNode {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-compile_tree_stale-{}-{id}",
+            "cargo-solarix-compile_tree_stale-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
@@ -6129,7 +6160,7 @@ pub fn App() -> DomNode {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-compile_tree_entry_mod_rs-{}-{id}",
+            "cargo-solarix-compile_tree_entry_mod_rs-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
@@ -6170,7 +6201,7 @@ pub fn App() -> DomNode {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-dev_html_styles-{}-{}",
+            "cargo-solarix-dev_html_styles-{}-{}",
             std::process::id(),
             id
         ));
@@ -6337,7 +6368,7 @@ pub fn App() -> DomNode {
     fn watcher_tracks_css_and_classifies_both_targets() {
         let id = std::sync::atomic::AtomicU64::new(0);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-watcher_css-{}-{}",
+            "cargo-solarix-watcher_css-{}-{}",
             std::process::id(),
             id.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
         ));
@@ -6369,7 +6400,7 @@ pub fn App() -> DomNode {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "solarix-cli-gen_failure_restore-{}-{}",
+            "cargo-solarix-gen_failure_restore-{}-{}",
             std::process::id(),
             id
         ));
@@ -6481,14 +6512,14 @@ pub fn App() -> DomNode { rsx! { <div>Fixed</div> } }"#,
         assert!(
             matches!(err, DevError::Diagnostics(ref items) if items[0].code == "E-SCAFFOLD-STALE")
         );
-        assert!(err.to_string().contains("MIGRATION_GUIDE_v0.2.0.md"));
+        assert!(err.to_string().contains("MIGRATION_GUIDE_v0.4.0.md"));
 
         let mut args = std::iter::empty();
         let err = run_build_in(&root, &mut args).expect_err("build rejects stale include");
         assert!(
             matches!(err, DevError::Diagnostics(ref items) if items[0].code == "E-SCAFFOLD-STALE")
         );
-        assert!(err.to_string().contains("MIGRATION_GUIDE_v0.2.0.md"));
+        assert!(err.to_string().contains("MIGRATION_GUIDE_v0.4.0.md"));
 
         fs::write(&client, original).expect("restore client");
         fs::remove_file(root.join(".solarix/scaffold-version")).expect("remove marker");

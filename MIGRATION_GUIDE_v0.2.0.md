@@ -11,7 +11,7 @@ separately. v0.2.0 centralizes those steps in the development process.
 The target consumer workflow is:
 
 ```bash
-cargo install solarix-cli --version 0.2.0 --locked
+cargo install cargo-solarix --version 0.2.0 --locked
 solarix new my-app
 cd my-app
 cargo run

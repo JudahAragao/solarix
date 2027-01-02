@@ -1,13 +1,13 @@
-# Solarix v0.3.0 — Development Server and Build Workflow Specification
+# Solarix v0.4.0 — Development Server and Build Workflow Specification
 
-**Status:** normative contract for the `v0.3.0` release branch. The v0.1.0
-runtime contract remains the baseline and the v0.3.0 `rsx!` macro workflow is
+**Status:** normative contract for the `v0.4.0` release branch. The v0.1.0
+runtime contract remains the baseline and the v0.4.0 `rsx!` macro workflow is
 normative. The release gates in §26 pass in CI, so the features in this
 document are implemented.
 
 ## 1. Purpose
 
-The v0.3.0 workflow makes a Solarix application usable locally with one
+The v0.4.0 workflow makes a Solarix application usable locally with one
 command while preserving the runtime architecture:
 
 - `rsx! { ... }` expands into ordinary Rust inside `rustc` through
@@ -24,7 +24,7 @@ development tooling and is not a production runtime guarantee.
 
 ## 2. Package architecture
 
-Solarix v0.3.0 is organized into six packages:
+Solarix v0.4.0 is organized into six packages:
 
 | Package | Responsibility |
 |---|---|
@@ -33,9 +33,9 @@ Solarix v0.3.0 is organized into six packages:
 | `solarix-dom` | WASM DOM, hydration, events, scopes, and ranges |
 | `solarix-ssr` | Native HTML, escaping, markers, and explicit state |
 | `solarix-macros` | `rsx!` procedural macro expanding into ordinary Rust |
-| `solarix-cli` | Host-only scaffold, supervisor, watcher, HTTP server, WebSocket, assets, reload, HMR, and `solarix build` |
+| `cargo-solarix` | Host-only scaffold, supervisor, watcher, HTTP server, WebSocket, assets, reload, HMR, and `solarix build` |
 
-`solarix-cli` contains these development responsibilities as modules inside
+`cargo-solarix` contains these development responsibilities as modules inside
 one host-only package; there are no separate watcher, overlay, server, or
 protocol crates. There is no separate markup compiler crate or binary.
 
@@ -48,7 +48,7 @@ dependencies must not be added to the runtime crates or transitively to the
 The official first-use workflow is:
 
 ```bash
-cargo install solarix-cli --version 0.3.0 --locked
+cargo install cargo-solarix --version 0.4.0 --locked
 solarix new my-app
 cd my-app
 cargo run
@@ -78,7 +78,7 @@ configured in `solarix.toml` (see section 17).
 
 The scaffold is the supported way to make `cargo run` start the Solarix
 development workflow. `cargo solarix dev` is not a required command or a
-second canonical workflow in v0.3.0.
+second canonical workflow in v0.4.0.
 
 `cargo run` MUST start a host-side process, bind by default to
 `127.0.0.1:3000`, print the URL, and remain running until explicitly stopped.
@@ -115,7 +115,7 @@ for production. `public/` holds static assets only and is copied verbatim
 into builds.
 
 The generated `Cargo.toml` has a default host binary named `solarix-dev` and
-uses the `solarix-cli` library. `src/main.rs` is the generated host runner;
+uses the `cargo-solarix` library. `src/main.rs` is the generated host runner;
 the consumer does not implement the supervisor manually.
 
 The generated host entrypoint calls the CLI library's stable runner entrypoint
@@ -130,7 +130,7 @@ fn main() -> Result<(), solarix_cli::DevError> {
 
 The generated manifest sets `default-run = "solarix-dev"`, keeps the client
 library target available for `wasm32-unknown-unknown`, and declares
-`solarix-cli` only for the host runner. The scaffold owns these details so a
+`cargo-solarix` only for the host runner. The scaffold owns these details so a
 consumer does not manually wire a second server binary.
 
 `app.rs` is the shared UI source and uses `solarix::rsx!`. `client.rs` and
@@ -188,11 +188,11 @@ cargo run -- --open
 options fail. `solarix dev` and `solarix build` reject a missing or mismatched
 `.solarix/scaffold-version` marker or legacy `include!("generated/app_client.rs")`
 / `include!("../generated/app_ssr.rs")` paths with `E-SCAFFOLD-STALE` pointing
-to `MIGRATION_GUIDE_v0.3.0.md`.
+to `MIGRATION_GUIDE_v0.4.0.md`.
 
 ## 6. Development process
 
-`solarix-cli` is the public supervisor and has these responsibilities:
+`cargo-solarix` is the public supervisor and has these responsibilities:
 
 1. Read and validate `solarix.toml`.
 2. Resolve the application package and source entrypoint.
@@ -220,7 +220,7 @@ For every source generation the logical pipeline is:
 ```text
 .rs / Cargo inputs
         ↓
-solarix-cli mirrors .rs units to src/generated/{client,ssr}
+cargo-solarix mirrors .rs units to src/generated/{client,ssr}
         ↓
 rustc expands rsx! macros for both targets
         ↓
@@ -549,7 +549,7 @@ showing the overlay.
 
 ## 15. Reload and hot replacement
 
-The v0.3.0 hot replacement contract is root-scoped:
+The v0.4.0 hot replacement contract is root-scoped:
 
 ```text
 active root
@@ -570,7 +570,7 @@ root references MUST no longer execute after disposal. The browser may retain
 an internal compiled `WebAssembly.Module`; module memory reclamation is not a
 Solarix-observable guarantee.
 
-The v0.3.0 HMR mode does not preserve:
+The v0.4.0 HMR mode does not preserve:
 
 - component identity;
 - keyed list identity;
@@ -580,7 +580,7 @@ The v0.3.0 HMR mode does not preserve:
 - arbitrary application state.
 
 There is no automatic state serialization or private-runtime introspection in
-v0.3.0. Client-only changes use root HMR. SSR or HTML-shell changes use full
+v0.4.0. Client-only changes use root HMR. SSR or HTML-shell changes use full
 page reload after the new SSR child is healthy. A failed HMR falls back to
 full reload.
 
@@ -684,9 +684,9 @@ and supervisor-driven shell replacement.
 
 ## 18. Dependencies and versions
 
-The development-only dependencies are confined to `solarix-cli`. Its current
+The development-only dependencies are confined to `cargo-solarix`. Its current
 dependencies are `serde`, `serde_json`, `toml`, `wasm-bindgen-cli-support`, and
-`solarix-cli`; `libc` is used on Unix for signal handlers. The server and
+`cargo-solarix`; `libc` is used on Unix for signal handlers. The server and
 watcher use the standard library (`TcpListener`, threads, and polling), not
 Tokio, Axum, or `notify`. Each dependency MUST be checked for license,
 maintenance, Rust 2024 compatibility, native/WASM impact, and size before
@@ -695,18 +695,18 @@ addition.
 The coordinated release is:
 
 ```text
-solarix              0.3.0
-solarix-reactivity   0.3.0
-solarix-dom          0.3.0
-solarix-ssr          0.3.0
-solarix-macros       0.3.0
-solarix-cli          0.3.0
+solarix              0.4.0
+solarix-reactivity   0.4.0
+solarix-dom          0.4.0
+solarix-ssr          0.4.0
+solarix-macros       0.4.0
+cargo-solarix          0.4.0
 ```
 
 Every gate must pass before publication. Synchronized versions prevent
 generated code from being incompatible with the runtime.
 
-## 19. Required v0.3.0 tests
+## 19. Required v0.4.0 tests
 
 ### CLI and configuration
 
@@ -779,9 +779,9 @@ The CI browser gate must exercise the actual scaffold, execute `cargo run`,
 open the local URL, change an `.rs` file, observe HMR, introduce a syntax
 error, verify the overlay, fix the source, and verify recovery.
 
-## 20. Explicit v0.3.0 boundaries
+## 20. Explicit v0.4.0 boundaries
 
-The v0.3.0 workflow does not add:
+The v0.4.0 workflow does not add:
 
 - Virtual DOM or tree diffing;
 - fragments or multiple component roots;
@@ -818,7 +818,7 @@ between client and SSR.
 {
   "protocol": "solarix-dev/v1",
   "generation": 12,
-  "compiler_version": "0.3.0",
+  "compiler_version": "0.4.0",
   "marker_protocol": "solarix:v1",
   "websocket_token": "...",
   "client_changed": true,
@@ -887,7 +887,7 @@ after `dispose`. If the new module fails to load or construct, the browser
 performs a full reload against the last successful generation. A failed build
 never changes the active generation.
 
-## 26. Reproducible v0.3.0 gate
+## 26. Reproducible v0.4.0 gate
 
 The end-to-end gate runs in a temporary directory with a fixed timeout, a
 readiness request, a browser that supports WebAssembly and WebSocket, and a
@@ -899,16 +899,16 @@ browser versions and fails if any child process remains.
 
 The repository gates are:
 
-- `scripts/verify-v030-e2e.sh` for the host, HTTP, failure-preservation,
+- `scripts/verify-v040-e2e.sh` for the host, HTTP, failure-preservation,
   multi-file native `mod` components, production build, and WebSocket flow;
-- `scripts/verify-v030-browser-e2e.sh` for Chrome mount and root HMR;
-- `scripts/verify-v030-production.sh` for production WASM dependencies and
+- `scripts/verify-v040-browser-e2e.sh` for Chrome mount and root HMR;
+- `scripts/verify-v040-production.sh` for production WASM dependencies and
   production exclusion;
-- `scripts/verify-v030-release.sh` for package/install and the
+- `scripts/verify-v040-release.sh` for package/install and the
   `cargo publish --dry-run` publication rehearsal;
-- `scripts/verify-v030-build.sh` for `solarix build` output structure,
+- `scripts/verify-v040-build.sh` for `solarix build` output structure,
   production binary serving, and browser hydration of the static export;
-- `scripts/verify-v030-router.sh` for route matching, `use_params()`,
+- `scripts/verify-v040-router.sh` for route matching, `use_params()`,
   `use_query()`, `<Link>` navigation with `pushState`, `popstate`, scroll
   restoration, client guards, page replacement disposal, SSR route rendering,
   hydration parity, and development server SPA fallback.
@@ -939,7 +939,7 @@ tests in the repository:
 8. A release test packages all six packages, rehearses publication with
    `cargo publish --dry-run` for every package whose workspace dependencies
    exist on crates.io (all six after the dependency versions are published),
-   and installs `solarix-cli` locally to scaffold a consumer application.
+   and installs `cargo-solarix` locally to scaffold a consumer application.
 9. Workspace manifests pass format, Clippy with `-D warnings`, and tests
    without redundant metadata warnings.
 10. The production build gate proves `solarix build` output structure, the
@@ -951,5 +951,5 @@ tests in the repository:
    restoration, client guards, page replacement disposal, SSR route rendering,
    hydration parity, and development server SPA fallback.
 
-The v0.3.0 release MUST NOT be declared complete when a gate is only manually
+The v0.4.0 release MUST NOT be declared complete when a gate is only manually
 observed or documented without an automated assertion.

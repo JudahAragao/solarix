@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Reproducible gate for the v0.3.0 client-side router (ROUTER_SPEC.md).
+# Reproducible gate for the v0.4.0 client-side router (ROUTER_SPEC.md).
 # It validates that a scaffold using <Router>/<Route>/<Link> compiles, builds,
 # renders the matching SSR route, hydrates in a real browser, supports params,
 # query strings, pushState, popstate, scroll restoration, client guards, and
@@ -9,7 +9,7 @@ set -euo pipefail
 # fallback.
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-work_root="$(mktemp -d "${TMPDIR:-/tmp}/solarix-v030-router.XXXXXX")"
+work_root="$(mktemp -d "${TMPDIR:-/tmp}/solarix-v040-router.XXXXXX")"
 app_root="$work_root/app"
 ssr_port="${SOLARIX_ROUTER_PORT:-39241}"
 dev_port="${SOLARIX_ROUTER_DEV_PORT:-39243}"
@@ -29,7 +29,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-cargo build --offline -p solarix-cli
+cargo build --offline -p cargo-solarix
 SOLARIX_WORKSPACE_ROOT="$repo_root" "$repo_root/target/debug/solarix" new "$app_root"
 
 # Write an app using the native router: static, parameter, composed, scroll,
@@ -256,7 +256,7 @@ cargo build --offline --bin solarix-dev >"$work_root/dev-build.log" 2>&1 || {
 
 # --- build (ssr mode) ---
 cargo run --offline -- build >"$work_root/build.log" 2>&1 || {
-    echo "solarix build failed:" >&2
+    echo "cargo solarix build failed:" >&2
     cat "$work_root/build.log" >&2
     exit 1
 }
@@ -682,4 +682,4 @@ kill "$ssr_pid" 2>/dev/null || true
 wait "$ssr_pid" 2>/dev/null || true
 ssr_pid=""
 
-echo "solarix v0.3.0 router gate passed"
+echo "solarix v0.4.0 router gate passed"

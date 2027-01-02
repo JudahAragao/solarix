@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Reproducible host-side acceptance gate for the v0.3.0 consumer workflow.
+# Reproducible host-side acceptance gate for the v0.4.0 consumer workflow.
 # It intentionally uses only the CLI, Cargo, curl and Python's standard
 # library so it does not introduce another workspace package.
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-work_root="$(mktemp -d "${TMPDIR:-/tmp}/solarix-v030-e2e.XXXXXX")"
+work_root="$(mktemp -d "${TMPDIR:-/tmp}/solarix-v040-e2e.XXXXXX")"
 app_root="$work_root/app"
 port="${SOLARIX_E2E_PORT:-39123}"
 client_only_port=$((port + 1))
@@ -44,7 +44,7 @@ while time.time() < deadline:
             assert manifest["protocol"] == "solarix-dev/v1"
             assert manifest["assets"]["js"]["sha256"]
             assert manifest["assets"]["wasm"]["sha256"]
-            assert manifest["compiler_version"] == "0.3.0"
+            assert manifest["compiler_version"] == "0.4.0"
             break
     except (OSError, ValueError, AssertionError, IndexError):
         time.sleep(0.25)
@@ -53,7 +53,7 @@ else:
 PY
 }
 
-cargo build --offline -p solarix-cli
+cargo build --offline -p cargo-solarix
 rustc --version
 cargo --version
 SOLARIX_WORKSPACE_ROOT="$repo_root" "$repo_root/target/debug/solarix" new "$app_root"

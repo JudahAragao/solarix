@@ -4,7 +4,7 @@
 
 **Goal:** Add to v0.2.0 (a) import of separate `.rsx` components via `mod name; use name::X;` and (b) CSS import via `css!("file.css")` directive, with single injection in `<head>`, without changing version.
 
-**Architecture:** Compiler gains a lexical pre-pass that recognizes `css!` and top-level `mod` decls, reads CSS at compile time, returns `styles`/`modules` in artifact. `solarix-cli` compiles module tree reachable from `[app] source`, mirrors it to `src/generated/client/` and `src/generated/ssr/` (entry = `mod.rs`, native rustc resolution inside `include!` — spike validated), aggregates `src/generated/styles.rs`, injects `<style data-solarix-css>` in `<head>` at two document mount points. Client adopts/updates/prunes styles in `mount`/`hydrate`.
+**Architecture:** Compiler gains a lexical pre-pass that recognizes `css!` and top-level `mod` decls, reads CSS at compile time, returns `styles`/`modules` in artifact. `cargo-solarix` compiles module tree reachable from `[app] source`, mirrors it to `src/generated/client/` and `src/generated/ssr/` (entry = `mod.rs`, native rustc resolution inside `include!` — spike validated), aggregates `src/generated/styles.rs`, injects `<style data-solarix-css>` in `<head>` at two document mount points. Client adopts/updates/prunes styles in `mount`/`hydrate`.
 
 **Tech Stack:** Rust 2024, `std` only (no new deps), `web-sys`/`wasm-bindgen` for `inject_styles`, `wasm-bindgen-test` for DOM tests, `tempdir` tests for CLI.
 
@@ -151,9 +151,9 @@ These are failure modes the design implies but no single task covers — each li
 ### Task 4: CLI — `compile_tree` (discovery, mirror, `styles.rs`, `E-MOD-SOURCE`)
 
 **Files:**
-- Create: `crates/solarix-cli/src/tree.rs` (new function; module declared in `lib.rs`)
+- Create: `crates/cargo-solarix/src/tree.rs` (new function; module declared in `lib.rs`)
 - Modify: `crates/solarix-compiler` only if needs to expose something (shouldn't)
-- Test: `crates/solarix-cli/src/lib.rs` (`mod tests`) or `crates/solarix-cli/tests/` if pattern exists — use same place as current scaffold tests (in `lib.rs`)
+- Test: `crates/cargo-solarix/src/lib.rs` (`mod tests`) or `crates/cargo-solarix/tests/` if pattern exists — use same place as current scaffold tests (in `lib.rs`)
 
 **Interfaces:**
 - Consumes: `compile_artifact_at`, `CompileArtifact.modules/styles`, `Config { source, .. }` (existing).
@@ -182,21 +182,21 @@ These are failure modes the design implies but no single task covers — each li
   - `compile_tree_removes_stale_outputs`: generate with `menu.rsx`, delete `menu.rsx` (and decl), regenerate → `client/menu.rs` gone.
   - `compile_tree_entry_always_mod_rs`: `app.source = "src/views/app.rsx"` → entry at `client/mod.rs` and sibling declared there at `client/<name>.rs`.
 - [ ] **Step 2: Run and verify fail**
-  Run: `cargo test -p solarix-cli compile_tree` → FAIL (module missing).
+  Run: `cargo test -p cargo-solarix compile_tree` → FAIL (module missing).
 - [ ] **Step 3: Implement `compile_tree`**
   Algorithm: queue = `[config.source]`, `HashSet` of compiled paths (dedup → cycles end); per file: read (`E-SOURCE-READ` existing), `compile_artifact_at` for `Client` and `Ssr` with `base = root.join(file dir)` (compile errors → `compiler_diagnostics` existing, `generation`); per `modules` in artifact: candidates `decl_dir/<name>.rsx` and `decl_dir/<name>/mod.rsx` — if exists → enqueue (**generated path** is `gen_dir(decl).join(<name>.rs or <name>/mod.rs)` where `gen_dir` = `client/` or `ssr/` + declarer dir relative to **entry** dir); none → `E-MOD-SOURCE`. Before writing: clean `src/generated/client` and `src/generated/ssr` (recreate), write entry at `<target>/mod.rs`, rest in mirror, and aggregated `styles.rs` (dedup by key keeping first, from artifacts of **all** units in queue order). Generated filenames with `.rs` mirroring `.rsx` (`x.rsx` → `x.rs`, `x/mod.rsx` → `x/mod.rs`).
 - [ ] **Step 4: Run and verify pass**
-  Run: `cargo test -p solarix-cli compile_tree` → PASS; full `cargo test -p solarix-cli` → PASS.
+  Run: `cargo test -p cargo-solarix compile_tree` → PASS; full `cargo test -p cargo-solarix` → PASS.
 - [ ] **Step 5: Commit**
-  `git add crates/solarix-cli crates/solarix-compiler && git commit -m "cli: compile module tree into mirrored generated dirs"`
+  `git add crates/cargo-solarix crates/solarix-compiler && git commit -m "cli: compile module tree into mirrored generated dirs"`
 
 ---
 
 ### Task 5: CLI — full pipeline (build, dev, multi-file diagnostics, head injection, watcher)
 
 **Files:**
-- Modify: `crates/solarix-cli/src/lib.rs` (`build_generation_inner`, `build`, `run_cargo_build`, `cargo_diagnostics`, `source_map_json`, `render_html`, `render_production_shell`, `snapshot_inputs`, `classify_changes`, `restore_generated`)
-- Test: `crates/solarix-cli/src/lib.rs` (`mod tests`)
+- Modify: `crates/cargo-solarix/src/lib.rs` (`build_generation_inner`, `build`, `run_cargo_build`, `cargo_diagnostics`, `source_map_json`, `render_html`, `render_production_shell`, `snapshot_inputs`, `classify_changes`, `restore_generated`)
+- Test: `crates/cargo-solarix/src/lib.rs` (`mod tests`)
 
 **Interfaces:**
 - Consumes: `compile_tree`, `CompiledTree` (Task 4).
@@ -220,7 +220,7 @@ These are failure modes the design implies but no single task covers — each li
   - `watcher_tracks_css_and_classifies_both_targets`: `snapshot_inputs` includes `src/menu.css`; `classify_changes` with only `.css` change → `(true, true)`.
   - `generation_failure_restores_generated_tree`: write generated tree, fail a generation (broken source) → tree restored byte-for-byte (directory snapshots, replacing 2-file restore).
 - [ ] **Step 2: Run and verify fail**
-  Run: `cargo test -p solarix-cli` → FAIL on new (functions with old signature/new tests).
+  Run: `cargo test -p cargo-solarix` → FAIL on new (functions with old signature/new tests).
 - [ ] **Step 3: Swap two compile calls for `compile_tree`**
   In `build_generation_inner` (~1639) and `build` (~769): replace read+2×`compile_artifact`+2 writes with `compile_tree`; build `maps` = `[(gen_path, entries)]` per unit per target (client for WASM build, ssr for native build); `source_map_json` gains `"modules"` field (`{ "client": {path: entries}, "ssr": {…} }` keeping `version: 1` and current fields); `restore_generated` becomes snapshot/restore of `generated/{client,ssr}` dirs + `styles.rs`.
 - [ ] **Step 4: `run_cargo_build`/`cargo_diagnostics` multi-map**
@@ -230,18 +230,18 @@ These are failure modes the design implies but no single task covers — each li
 - [ ] **Step 6: Watcher**
   `snapshot_inputs`: tracked includes `x == "css"`. `classify_changes`: `(Some("css"), _) => { client_changed = true; ssr_changed = true; }`.
 - [ ] **Step 7: Run and verify pass**
-  Run: `cargo test -p solarix-cli` → PASS (existing + new). `cargo clippy -p solarix-cli --all-targets` no new errors.
+  Run: `cargo test -p cargo-solarix` → PASS (existing + new). `cargo clippy -p cargo-solarix --all-targets` no new errors.
 - [ ] **Step 8: Commit**
-  `git add crates/solarix-cli && git commit -m "cli: wire module tree, multi-file diagnostics, head style injection, css watcher"`
+  `git add crates/cargo-solarix && git commit -m "cli: wire module tree, multi-file diagnostics, head style injection, css watcher"`
 
 ---
 
 ### Task 6: Scaffold, stale include detection, `solarix-c`
 
 **Files:**
-- Modify: `crates/solarix-cli/src/lib.rs` (templates `src/client.rs`, `src/bin/solarix-ssr.rs`; `E-SCAFFOLD-STALE` validation; test asserts citing generated paths)
+- Modify: `crates/cargo-solarix/src/lib.rs` (templates `src/client.rs`, `src/bin/solarix-ssr.rs`; `E-SCAFFOLD-STALE` validation; test asserts citing generated paths)
 - Modify: `crates/solarix-compiler/src/main.rs` (already swapped in Task 1 — just confirm `--check` and usage)
-- Test: `crates/solarix-cli/src/lib.rs` (`mod tests`)
+- Test: `crates/cargo-solarix/src/lib.rs` (`mod tests`)
 
 **Interfaces:**
 - Consumes: `inject_styles` (Task 3), generated layout (Task 4).
@@ -253,13 +253,13 @@ These are failure modes the design implies but no single task covers — each li
   - `stale_scaffold_include_diagnoses`: app with `src/client.rs` containing `generated/app_client.rs` → `E-SCAFFOLD-STALE` citing `MIGRATION_GUIDE_v0.2.0.md` (same for `generated/app_ssr.rs` in bin).
   - Update existing asserts citing `src/generated/app_client.rs` / `app_ssr.rs` (e.g., remap tests ~5067) to new paths `src/generated/client/mod.rs` / `ssr/mod.rs`.
 - [ ] **Step 2: Run and verify fail**
-  Run: `cargo test -p solarix-cli` → FAIL.
+  Run: `cargo test -p cargo-solarix` → FAIL.
 - [ ] **Step 3: Change templates and validation**
   Templates per Interfaces. Detection: in `solarix dev` config/scaffold validation (after reading `solarix.toml`), read `src/client.rs` and `src/bin/solarix-ssr.rs` if exist; if they contain `generated/app_client.rs`/`generated/app_ssr.rs` → `E-SCAFFOLD-STALE` with migration message. Confirm `solarix-c --check` still works (uses `compile_artifact_at` with base; `--check` only validates).
 - [ ] **Step 4: Run and verify pass**
-  Run: `cargo test -p solarix-cli` → PASS; `cargo test -p solarix-compiler` → PASS.
+  Run: `cargo test -p cargo-solarix` → PASS; `cargo test -p solarix-compiler` → PASS.
 - [ ] **Step 5: Commit**
-  `git add crates/solarix-cli crates/solarix-compiler && git commit -m "scaffold: mirrored includes, style injection, stale include diagnostic"`
+  `git add crates/cargo-solarix crates/solarix-compiler && git commit -m "scaffold: mirrored includes, style injection, stale include diagnostic"`
 
 ---
 

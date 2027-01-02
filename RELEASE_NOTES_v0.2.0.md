@@ -13,7 +13,7 @@ watching, browser diagnostics, reload, and root-scoped hot replacement.
 
 ## Contract additions
 
-- exactly one new host-only package, `solarix-cli`, contains the scaffold,
+- exactly one new host-only package, `cargo-solarix`, contains the scaffold,
   supervisor, HTTP server, watcher, protocol, overlay, reload, and HMR;
 - `solarix new` creates a one-package consumer application whose normal command
   is `cargo run`; `solarix init` initializes an existing directory without

@@ -1,6 +1,6 @@
 # Implementation Contract Addendum
 
-**Version:** 0.3.0 development contract · **Status:** Normative extension of the frozen v0.1.0 runtime contract
+**Version:** 0.4.0 development contract · **Status:** Normative extension of the frozen v0.1.0 runtime contract
 
 ## 1. Conflicts resolved
 
@@ -81,17 +81,17 @@ activation.
 
 Any MUST-level change requires updating the relevant spec, plan, questionnaire, examples, and tests in one change set.
 
-## 4. v0.3.0 development workflow
+## 4. v0.4.0 development workflow
 
-The v0.3.0 branch implements the `rsx!` procedural macro workflow without
+The v0.4.0 branch implements the `rsx!` procedural macro workflow without
 changing the v0.1.0 rendering architecture. `DEV_SERVER_SPEC.md` is normative
 for the host development process, watcher, browser diagnostics, reload,
 root-level hot replacement, and the production build.
 
-The following rules are fixed for v0.3.0:
+The following rules are fixed for v0.4.0:
 
 1. The workspace has six packages: `solarix-reactivity`, `solarix-ssr`,
-   `solarix-macros`, `solarix-dom`, `solarix`, and `solarix-cli`. There is no
+   `solarix-macros`, `solarix-dom`, `solarix`, and `cargo-solarix`. There is no
    separate markup compiler crate or binary.
 2. Markup is written inside `rsx! { ... }` in ordinary `.rs` files.
    `solarix-macros` generates client and SSR Rust inline via `#[cfg]` branches;
@@ -99,7 +99,7 @@ The following rules are fixed for v0.3.0:
 3. `solarix new` creates a one-package consumer scaffold and `cargo run` is the
    only canonical development command after scaffolding. `solarix.toml
    [app] source` points to a `.rs` entrypoint.
-4. `solarix-cli` mirrors `.rs` sources into `src/generated/{client,ssr}/`,
+4. `cargo-solarix` mirrors `.rs` sources into `src/generated/{client,ssr}/`,
    discovers native `mod name;` declarations transitively in depth-first
    source order, and reports `E-MOD-SOURCE` when a declared module has no `.rs`
    or `mod.rs` source. The watcher observes `.rs` and `.css` files.
@@ -137,8 +137,8 @@ The following rules are fixed for v0.3.0:
     dynamic ranges with stable anchors; no page state survives a route change.
     The development server falls back unknown paths to the `index.html` shell
     for client-side routing.
-14. The coordinated package release is `0.3.0` for all six packages. The
-    complete v0.3.0 release gates must pass before publication. The browser
+14. The coordinated package release is `0.4.0` for all six packages. The
+    complete v0.4.0 release gates must pass before publication. The browser
     may retain an internal compiled WASM module; only active instances,
     closures, listeners, effects, and root references are required to become
     inactive and unreachable from the application.
@@ -197,7 +197,7 @@ versioned by `solarix:v1`.
   duplicate marker strings inside disjoint component/range scopes are resolved
   without ambiguity while duplicates inside one template scope remain errors.
 - Native module trees and CSS assets use ordinary Rust files and includes;
-  `solarix-cli` mirrors `.rs` sources and serves assets without a separate
+  `cargo-solarix` mirrors `.rs` sources and serves assets without a separate
   markup transpiler.
 
 ### 4.3 Out of scope
@@ -206,5 +206,5 @@ Fragments, keyed reconciliation, Suspense/streaming SSR, granular hydration,
 event delegation, native desktop/mobile, `Send`/`Sync`, and automatic
 field-expanding prop spreading remain out of scope.
 
-The complete v0.3.0 release gates must pass before publication. See
-`MIGRATION_GUIDE_v0.3.0.md` for migration guidance.
+The complete v0.4.0 release gates must pass before publication. See
+`MIGRATION_GUIDE_v0.4.0.md` for migration guidance.

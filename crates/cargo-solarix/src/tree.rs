@@ -1,4 +1,4 @@
-//! Module tree handling for v0.3.0 `rsx!` projects.
+//! Module tree handling for v0.4.0 `rsx!` projects.
 //!
 //! The `rsx!` macro expands inside `rustc`, so the CLI no longer transpiles
 //! markup. The tree pass discovers native `mod name;` declarations, mirrors
